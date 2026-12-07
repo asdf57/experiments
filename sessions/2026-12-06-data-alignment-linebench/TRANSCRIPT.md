@@ -2,7 +2,7 @@
 title: "Data alignment & linebench"
 tags: [transcript]
 created: 2026-12-07 03:28:38
-state: {"topic": "Data alignment (and why linebench exists)", "focus": "what \"aligned\" means", "skills": [{"name": "what \"aligned\" means", "level": 2}, {"name": "what the C standard says", "level": 1}, {"name": "what hardware does (traps vs. ok)", "level": 1}, {"name": "cache lines & why splits happen", "level": 1}, {"name": "the cost of a split (linebench)", "level": null}, {"name": "safe unaligned reads (memcpy)", "level": null}, {"name": "linebench mechanics", "level": null}]}
+state: {"topic": "Data alignment (and why linebench exists)", "focus": "cache lines & why splits happen", "skills": [{"name": "what \"aligned\" means", "level": 3}, {"name": "what the C standard says", "level": 1}, {"name": "what hardware does (traps vs. ok)", "level": 1}, {"name": "cache lines & why splits happen", "level": 2}, {"name": "the cost of a split (linebench)", "level": null}, {"name": "safe unaligned reads (memcpy)", "level": null}, {"name": "linebench mechanics", "level": null}]}
 ---
 
 # Data alignment & linebench
@@ -360,3 +360,13 @@ Offset 56 is right. Whether that first byte is the least significant one is a se
 The 60-byte case doesn't hold together, though. You picked address 56 and then said the value runs from 60 to 66. A `uint64_t` starting at 56 can't begin at 60, and 60–66 is only 7 bytes anyway.
 
 **Question:** A `uint64_t` starts at address 56. What are the addresses of its first and last bytes? With 60-byte lines (0–59, 60–119, …), which line holds each of those two bytes?
+
+**You** · 2026-12-07 13:13:04
+
+Oops sorry I meant 56-63. So it wouldn't fit.
+
+**Tutor** · 2026-12-07 13:13:12
+
+Right. Bytes 56–59 are in the first line and 60–63 are in the second, so the value splits even though it's perfectly 8-aligned. Aligning to a multiple of 8 only helps because 64 is a multiple of 8, so the 8-byte slots tile the line exactly the way your 2-byte slots did. With 60-byte lines the slots don't tile, and one of them hangs over the edge.
+
+**Question:** State the general rule in your own words. For a value of size `S` stored at an address that's a multiple of `S`, what has to be true about the line size `L` to guarantee it never splits? Then explain why real hardware can guarantee this for `uint16_t`, `uint32_t` and `uint64_t` all at once. What do 2, 4, 8 and 64 have in common?
