@@ -348,3 +348,15 @@ Yes, the last one covers bytes 62–63. One slip: the first one covers bytes **0
 Now check that this picture holds for other sizes too. You skipped this part last time:
 
 **Question:** For a `uint64_t` at the last 8-aligned offset in a 64-byte line, what is the offset and which bytes does it cover? Then, if cache lines were **60** bytes (starting at multiples of 60), would aligning to a multiple of 8 still prevent splits? Give a concrete address that shows your answer.
+
+**You** · 2026-12-07 13:11:55
+
+It would be offset 56 and it would be the least singicjant byte. Address 56 would be the highest multiple of 8 below 60. So the qword would run from 60-66
+
+**Tutor** · 2026-12-07 13:12:05
+
+Offset 56 is right. Whether that first byte is the least significant one is a separate question (byte order, called endianness), and it doesn't affect splits. Set it aside for now.
+
+The 60-byte case doesn't hold together, though. You picked address 56 and then said the value runs from 60 to 66. A `uint64_t` starting at 56 can't begin at 60, and 60–66 is only 7 bytes anyway.
+
+**Question:** A `uint64_t` starts at address 56. What are the addresses of its first and last bytes? With 60-byte lines (0–59, 60–119, …), which line holds each of those two bytes?
