@@ -2,7 +2,7 @@
 title: "Data alignment & linebench"
 tags: [transcript]
 created: 2026-12-07 03:28:38
-state: {"topic": "Data alignment (and why linebench exists)", "focus": "what \"aligned\" means", "skills": [{"name": "what \"aligned\" means", "level": null}, {"name": "what the C standard says", "level": null}, {"name": "what hardware does (traps vs. ok)", "level": null}, {"name": "cache lines & why splits happen", "level": null}, {"name": "the cost of a split (linebench)", "level": null}, {"name": "safe unaligned reads (memcpy)", "level": null}, {"name": "linebench mechanics", "level": null}]}
+state: {"topic": "Data alignment (and why linebench exists)", "focus": "what \"aligned\" means", "skills": [{"name": "what \"aligned\" means", "level": 1}, {"name": "what the C standard says", "level": null}, {"name": "what hardware does (traps vs. ok)", "level": null}, {"name": "cache lines & why splits happen", "level": 1}, {"name": "the cost of a split (linebench)", "level": null}, {"name": "safe unaligned reads (memcpy)", "level": null}, {"name": "linebench mechanics", "level": null}]}
 ---
 
 # Data alignment & linebench
@@ -274,3 +274,25 @@ Would it be offsets 4 and 6?
 Yes, `buf+4` and `buf+6` are aligned for a `uint16_t` and `buf+5` isn't. That's only part of the question, though. You haven't said how you decided, so I can't tell whether you used a rule or just picked the even numbers.
 
 **Question:** Write the rule as a test you could run on any address `a` and any type `T`. Then use it on a `uint32_t`: which of 0x1004, 0x1005, 0x1006 and 0x1008 are aligned?
+
+**You** · 2026-12-07 12:58:05
+
+I just guessed that it needed to be an even offset. I'm still unsure because even if it fell on offset 5, if it was in the same cache line fetch isn't that fine?
+
+**Tutor** · 2026-12-07 12:58:19
+
+You guessed right, but a guess doesn't give you a rule, so here's the definition. It's a convention you couldn't have worked out yourself:
+
+> An address `a` is **aligned for type T** when `a` is a multiple of T's size (strictly, `alignof(T)`, which for the plain integer types equals their size).
+
+For `uint16_t` that means a multiple of 2, so "even" was correct. Notice the rule never mentions cache lines.
+
+Your objection is a good one, and it mixes up three separate questions:
+
+1. **What does "aligned" mean?** The arithmetic rule above.
+2. **Does the hardware care?** It depends on the CPU. You're thinking about what the cache fetches, and that's the right place to look for the performance side.
+3. **Does C care?** That's a separate question with its own answer, and we'll come back to it.
+
+On x86 your intuition about performance is mostly correct. A load from `buf+5` that stays within one cache line costs about the same as an aligned load. That's exactly what linebench tests. So the rule needs to earn its keep. Here's a question about the link between the rule and your cache-line point.
+
+**Question:** Cache lines are 64 bytes and start at multiples of 64. Suppose a `uint16_t` sits at an address that follows the rule (a multiple of 2). Can its 2 bytes ever be split across two cache lines? Explain why or why not, and then say whether your answer also holds for a `uint64_t` at a multiple of 8.
