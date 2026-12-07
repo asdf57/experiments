@@ -264,3 +264,13 @@ One thing before we start: `*(uint16_t*)buf[5]` doesn't do what you meant. `buf[
 - `/home/archusr/dev/experiments/vault/Topics/Pointer casts in C.md`
 - `/home/archusr/dev/experiments/vault/Topics/Strict aliasing.md`
 - `/home/archusr/dev/experiments/sessions/2026-12-06-data-alignment-linebench/RUN.md`
+
+**You** · 2026-12-07 12:56:35
+
+Would it be offsets 4 and 6?
+
+**Tutor** · 2026-12-07 12:56:43
+
+Yes, `buf+4` and `buf+6` are aligned for a `uint16_t` and `buf+5` isn't. That's only part of the question, though. You haven't said how you decided, so I can't tell whether you used a rule or just picked the even numbers.
+
+**Question:** Write the rule as a test you could run on any address `a` and any type `T`. Then use it on a `uint32_t`: which of 0x1004, 0x1005, 0x1006 and 0x1008 are aligned?
