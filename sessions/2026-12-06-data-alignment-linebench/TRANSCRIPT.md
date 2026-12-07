@@ -11,13 +11,10 @@ state: {"topic": "Data alignment (and why linebench exists)", "focus": "what \"a
 
 use the socratic tool to help me understand the linebench code. speifically stuff like:
 
-
-<pasted_content id="971a">
+```c
     size_t size = NLINES * l1d_line_sz + l1d_line_sz;
     uint8_t *buf = aligned_alloc(4096, (size + 4095) & ~(size_t)4095);
-    memset(buf, 0, size);               /* all zeros so v is always 0 */
-
-</pasted_content id="971a">
+    memset(buf, 0, size);               /* all zeros so v is always 0 */```
 
 **Tutor** · 2026-12-07 03:30:44
 
