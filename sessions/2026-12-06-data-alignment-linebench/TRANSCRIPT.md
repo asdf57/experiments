@@ -326,3 +326,13 @@ No because we can fill in a uint16 anywhere in a 64 byte address space because 6
 You have the right answer ("no") and the right key fact (64 is a multiple of 2). The argument connecting them is off, though. "We can fill in a uint16 anywhere" isn't true, and the rest of the reasoning depends on it.
 
 **Question:** Put a `uint16_t` at offset 63 within a line, so its address is 64k + 63. Which bytes does it cover, and in which lines? Then restate your argument so it explains *why* an even starting address rules that case out. Use the fact that the address is even, not just that 64 is.
+
+**You** · 2026-12-07 13:05:44
+
+Oh right right it could only be at the even addresses in that 64 byte range
+
+**Tutor** · 2026-12-07 13:05:53
+
+Right, but that restates the rule. The question was *why* following it prevents a split. Let's test it on a bigger type, where it's harder to answer just by picturing it.
+
+**Question:** Take a `uint64_t` at the **last** 8-aligned offset inside a 64-byte line. What is that offset, and which byte offsets does the value cover? Then suppose cache lines were 60 bytes long, starting at multiples of 60. Would "align to a multiple of 8" still guarantee no split? Give a concrete address to show it.
