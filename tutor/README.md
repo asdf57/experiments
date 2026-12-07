@@ -31,6 +31,7 @@ make Claude Code run commands as you. Over Tailscale, use `TUTOR_HOST=<tailscale
 | `TUTOR_PERMISSION_MODE` | `auto` | passed to `claude --permission-mode` |
 | `TUTOR_ADD_DIRS` | `~/dev` | `:`-separated extra dirs Claude may access |
 | `TUTOR_GIT_PUSH` | `1` | push after each auto-commit (`0` = commit only) |
+| `TUTOR_AUTOSAVE_SECS` | `300` | also commit + push notes edited directly in Obsidian |
 
 The sidebar shows plan usage (5-hour and 7-day windows) from the last Claude call.
 In a session, `!cmd` (or **Run** on a shell code block) runs a command in the workspace;

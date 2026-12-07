@@ -15,6 +15,7 @@ import re
 import sqlite3
 import subprocess
 import threading
+import time
 import uuid
 from datetime import date
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -30,6 +31,7 @@ HOST = os.environ.get("TUTOR_HOST", "127.0.0.1")
 PORT = int(os.environ.get("TUTOR_PORT", "8377"))
 PERMISSION_MODE = os.environ.get("TUTOR_PERMISSION_MODE", "auto")
 GIT_PUSH = os.environ.get("TUTOR_GIT_PUSH", "1") == "1"
+AUTOSAVE_SECS = int(os.environ.get("TUTOR_AUTOSAVE_SECS", "300"))  # commit notes edited outside the UI
 EXTRA_DIRS = os.environ.get("TUTOR_ADD_DIRS", str(Path.home() / "dev")).split(":")
 SKILL = Path.home() / ".claude/skills/socratic-tutor/SKILL.md"
 PROJECTS = Path.home() / ".claude/projects"
@@ -264,6 +266,17 @@ def git_push():
                            stdin=subprocess.DEVNULL, timeout=120)
         if p.returncode:
             print(f"git push failed (will retry on the next commit): {p.stderr.strip()}")
+
+
+def autosave():
+    """Notes written directly in Obsidian never pass through a turn; pick them up periodically."""
+    while True:
+        time.sleep(AUTOSAVE_SECS)
+        try:
+            write_index(db())
+            git_commit("notes: autosave")
+        except Exception as e:  # keep the loop alive whatever happens
+            print(f"autosave failed: {e}", flush=True)
 
 
 def write_transcript(conn, sid):
@@ -577,5 +590,6 @@ if __name__ == "__main__":
         print(export_prompt(row["title"], row["workspace"]))
     else:
         db().close()
-        print(f"tutor on http://{HOST}:{PORT}  (default cwd for Claude: {ROOT})")
+        threading.Thread(target=autosave, daemon=True).start()
+        print(f"tutor on http://{HOST}:{PORT}  (default cwd for Claude: {ROOT})", flush=True)
         ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()
