@@ -23,6 +23,12 @@ Why it matters:
 - **Safe portable read.** `memcpy(&v, p, sizeof v)` has defined behaviour for any address,
   and compilers lower it to a single load where the hardware allows.
 
+Why "multiple of the size" is the chosen rule: size-aligned slots tile any block whose size is
+a multiple of the value size, so they never straddle its boundary. Cache lines (64 bytes) and
+pages (4096 bytes) are powers of two, and so are the integer sizes 2, 4 and 8. So a single rule
+avoids cache line and page splits for every basic type. With a 60-byte line, an 8-aligned value
+at 56 would split.
+
 Rounding a value up to a multiple of a power-of-two `A`: `(x + A - 1) & ~(A - 1)`.
 
 Sessions: [[2026-12-07 Data alignment & linebench]]
