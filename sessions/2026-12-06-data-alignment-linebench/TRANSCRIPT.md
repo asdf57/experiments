@@ -2,7 +2,7 @@
 title: "Data alignment & linebench"
 tags: [transcript]
 created: 2026-12-07 03:28:38
-state: {"topic": "Data alignment (and why linebench exists)", "focus": "what \"aligned\" means", "skills": [{"name": "what \"aligned\" means", "level": 1}, {"name": "what the C standard says", "level": null}, {"name": "what hardware does (traps vs. ok)", "level": null}, {"name": "cache lines & why splits happen", "level": 1}, {"name": "the cost of a split (linebench)", "level": null}, {"name": "safe unaligned reads (memcpy)", "level": null}, {"name": "linebench mechanics", "level": null}]}
+state: {"topic": "Data alignment (and why linebench exists)", "focus": "what \"aligned\" means", "skills": [{"name": "what \"aligned\" means", "level": 1}, {"name": "what the C standard says", "level": 1}, {"name": "what hardware does (traps vs. ok)", "level": 1}, {"name": "cache lines & why splits happen", "level": 1}, {"name": "the cost of a split (linebench)", "level": null}, {"name": "safe unaligned reads (memcpy)", "level": null}, {"name": "linebench mechanics", "level": null}]}
 ---
 
 # Data alignment & linebench
@@ -296,3 +296,23 @@ Your objection is a good one, and it mixes up three separate questions:
 On x86 your intuition about performance is mostly correct. A load from `buf+5` that stays within one cache line costs about the same as an aligned load. That's exactly what linebench tests. So the rule needs to earn its keep. Here's a question about the link between the rule and your cache-line point.
 
 **Question:** Cache lines are 64 bytes and start at multiples of 64. Suppose a `uint16_t` sits at an address that follows the rule (a multiple of 2). Can its 2 bytes ever be split across two cache lines? Explain why or why not, and then say whether your answer also holds for a `uint64_t` at a multiple of 8.
+
+**You** · 2026-12-07 13:00:14
+
+But who cares about this alignment if at the cache level an offset of 5 is fine? C or the CPU?
+
+**Tutor** · 2026-12-07 13:00:29
+
+**Both, separately and for different reasons.** You can't work this out by reasoning, so here are the facts:
+
+**The CPU.** It depends on the architecture.
+- **x86 and modern ARM64:** ordinary loads work at any address, as you suspected. A few instructions still require alignment, though. Some SIMD loads (`movaps`) fault on a misaligned address, and atomic operations that cross a cache line are very slow.
+- **Older ARM, SPARC, some MIPS and RISC-V cores:** a misaligned load traps. Depending on the system, the program crashes or the kernel emulates the load very slowly.
+
+**C.** The standard says that dereferencing a misaligned `uint16_t*` is **undefined behaviour**, even on x86 where the hardware would cope. So the compiler may assume every `uint16_t*` is aligned and generate code that relies on it, such as those alignment-requiring SIMD instructions. This has crashed real programs on x86. C has the rule because it has to run on every CPU in the list above, not only on yours.
+
+So "an offset of 5 is fine at the cache level" is true for x86 performance. It doesn't tell you whether the program is *correct*.
+
+That leaves the reason CPUs and C picked this rule (multiple of the size) and not some other rule. My last question gets at that:
+
+**Question:** With 64-byte lines starting at multiples of 64, can a `uint16_t` at an even address ever have its 2 bytes split across two lines? Why or why not? Does the same answer hold for a `uint64_t` at a multiple of 8?
