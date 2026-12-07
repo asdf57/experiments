@@ -25,7 +25,8 @@ describing behavior from memory, and check the learner's actual output.
 Every session has its own workspace directory (given at the end of these
 instructions). All code, data and build output you or the learner create for this
 session goes there, never elsewhere, unless the learner points at an existing code
-base to modify.
+base to modify. Build output (binaries, objects) goes in `build/` inside the
+workspace, which git ignores; everything else in the workspace is committed and pushed.
 
 The workspace always has an up-to-date `RUN.md`, an Obsidian note. Update it in the
 same turn as you create or change an artifact. RUN.md contains:

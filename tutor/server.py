@@ -4,6 +4,7 @@
   python3 server.py                          serve the UI
   python3 server.py register --title T       add/refresh the calling Claude Code session
   python3 server.py export-instructions --title T   print the vault note format
+  python3 server.py adopt DIR --title T      move an existing experiment in as a session
 """
 import argparse
 import json
@@ -26,6 +27,7 @@ LIMITS = APP / "limits.json"            # latest rate_limit_event from any claud
 HOST = os.environ.get("TUTOR_HOST", "127.0.0.1")
 PORT = int(os.environ.get("TUTOR_PORT", "8377"))
 PERMISSION_MODE = os.environ.get("TUTOR_PERMISSION_MODE", "auto")
+GIT_PUSH = os.environ.get("TUTOR_GIT_PUSH", "1") == "1"
 EXTRA_DIRS = os.environ.get("TUTOR_ADD_DIRS", str(Path.home() / "dev")).split(":")
 SKILL = Path.home() / ".claude/skills/socratic-tutor/SKILL.md"
 PROJECTS = Path.home() / ".claude/projects"
@@ -72,14 +74,20 @@ def db():
     return conn
 
 
-def make_workspace(title):
+def make_workspace(title, day=None, src=None):
+    """Create sessions/<date>-<slug>/ (or move `src` there) and return its path."""
+    day = day or date.today()
     slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:50] or "session"
-    ws = SESSIONS / f"{date.today().isoformat()}-{slug}"
+    ws = SESSIONS / f"{day.isoformat()}-{slug}"
     n = 2
     while ws.exists():
-        ws = SESSIONS / f"{date.today().isoformat()}-{slug}-{n}"
+        ws = SESSIONS / f"{day.isoformat()}-{slug}-{n}"
         n += 1
-    ws.mkdir(parents=True)
+    if src:
+        SESSIONS.mkdir(parents=True, exist_ok=True)
+        Path(src).rename(ws)
+    else:
+        ws.mkdir(parents=True)
     (VAULT / "Workspaces").parent.mkdir(parents=True, exist_ok=True)
     if not (VAULT / "Workspaces").exists():
         (VAULT / "Workspaces").symlink_to("../sessions")
@@ -233,19 +241,27 @@ git_lock = threading.Lock()
 
 
 def git_commit(msg):
-    """Commit the tutor's own paths (never anything else in the repo). Best effort."""
-    paths = ["sessions", "vault", "tutor", ".gitignore"]
+    """Commit everything in the repo, then push in the background. Best effort."""
     with git_lock:
         try:
-            subprocess.run(["git", "add", "-A", "--", *paths], cwd=ROOT, check=True,
-                           capture_output=True)
-            if subprocess.run(["git", "diff", "--cached", "--quiet", "--", *paths],
-                              cwd=ROOT).returncode == 0:
+            subprocess.run(["git", "add", "-A"], cwd=ROOT, check=True, capture_output=True)
+            if subprocess.run(["git", "diff", "--cached", "--quiet"], cwd=ROOT).returncode == 0:
                 return
-            subprocess.run(["git", "commit", "-q", "-m", msg, "--", *paths], cwd=ROOT,
-                           check=True, capture_output=True)
+            subprocess.run(["git", "commit", "-q", "-m", msg], cwd=ROOT, check=True,
+                           capture_output=True)
         except (subprocess.CalledProcessError, OSError) as e:
             print(f"git commit failed: {getattr(e, 'stderr', b'') or e}")
+            return
+    if GIT_PUSH:
+        threading.Thread(target=git_push, daemon=True).start()
+
+
+def git_push():
+    with git_lock:
+        p = subprocess.run(["git", "push", "-q"], cwd=ROOT, capture_output=True, text=True,
+                           stdin=subprocess.DEVNULL, timeout=120)
+        if p.returncode:
+            print(f"git push failed (will retry on the next commit): {p.stderr.strip()}")
 
 
 def write_transcript(conn, sid):
@@ -348,6 +364,21 @@ def register(title, state, claude_sid):
     record(sid, "register")
     print(f"registered session {sid} ({len(msgs)} messages) -> http://{HOST}:{PORT}/#{sid}")
     print(f"workspace (put code + RUN.md here): {ws}")
+
+
+def adopt(src, title):
+    """Turn an existing experiment directory into a session (no conversation yet)."""
+    src = Path(src).resolve()
+    if not src.is_dir():
+        raise SystemExit(f"not a directory: {src}")
+    day = date.fromtimestamp(min(f.stat().st_mtime for f in [src, *src.rglob("*")]))
+    ws = make_workspace(title, day, src) if src.parent != SESSIONS else str(src)
+    conn = db()
+    sid = conn.execute("INSERT INTO sessions(title, claude_sid, cwd, workspace) VALUES (?,?,?,?)",
+                       (title, str(uuid.uuid4()), ws, ws)).lastrowid
+    conn.commit()
+    record(sid, "adopt existing experiment")
+    print(f"adopted as session {sid}: {ws}")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -460,13 +491,16 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("cmd", nargs="?", default="serve",
-                    choices=["serve", "register", "export-instructions"])
+                    choices=["serve", "register", "export-instructions", "adopt"])
+    ap.add_argument("dir", nargs="?", help="adopt: the experiment directory to move into sessions/")
     ap.add_argument("--title", default="Untitled")
     ap.add_argument("--state", help="skill-map JSON, same shape as the <state> block")
     ap.add_argument("--sid", default=os.environ.get("CLAUDE_CODE_SESSION_ID"),
                     help="Claude Code session id (default: $CLAUDE_CODE_SESSION_ID)")
     a = ap.parse_args()
-    if a.cmd == "register":
+    if a.cmd == "adopt":
+        adopt(a.dir, a.title)
+    elif a.cmd == "register":
         if not a.sid:
             raise SystemExit("no --sid and CLAUDE_CODE_SESSION_ID is unset")
         register(a.title, json.dumps(json.loads(a.state)) if a.state else None, a.sid)
