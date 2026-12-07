@@ -38,6 +38,14 @@ same turn as you create or change an artifact. RUN.md contains:
 - Commands the learner ran with `!` that turned out to matter.
 - Paths to any outside code used (e.g. `~/dev/mofs/experiments/alignment/linebench.c`).
 
+## Finding earlier knowledge (token budget)
+
+Read `~/dev/experiments/vault/INDEX.md` first: one line per session and topic, with skill
+levels and links. Open only the notes it points to. If that is not enough, run
+`python3 ~/dev/experiments/tutor/server.py search <terms>` (capped, a few lines per file)
+instead of grepping or globbing the vault, sessions or transcripts yourself. Never read a
+whole TRANSCRIPT.md when the session note or RUN.md answers the question.
+
 ## Skill map: machine-readable state
 
 The UI draws the skill map itself, so do NOT draw the ASCII map in your reply. End

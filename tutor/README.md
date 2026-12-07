@@ -5,10 +5,14 @@ turn runs real Claude Code (`claude -p --resume`), so the tutor can read, compil
 code. Python stdlib only.
 
 ```
-~/dev/experiments/
+~/dev/experiments/                 git repo; auto-committed + pushed after every change
   tutor/server.py   HTTP server + CLI      tutor/index.html  the UI
-  tutor/prompt.md   web-specific rules     tutor/tutor.db    sessions + messages (SQLite)
-  vault/            Obsidian vault: Sessions/ (one note per session), Topics/ (evergreen notes)
+  tutor/prompt.md   web-specific rules     tutor/tutor.db    sessions + messages (SQLite, gitignored cache)
+  sessions/<date>-<slug>/          one workspace per session: code, RUN.md, TRANSCRIPT.md, build/ (ignored)
+  vault/                           Obsidian vault
+    INDEX.md                       generated: one line per session/topic (agents read this first)
+    Sessions/  Topics/  Backlog.md
+    Workspaces -> ../sessions      symlink, so notes can [[link]] RUN.md / TRANSCRIPT.md
 ```
 
 ## Run
@@ -26,6 +30,11 @@ make Claude Code run commands as you. Over Tailscale, use `TUTOR_HOST=<tailscale
 | `TUTOR_HOST` / `TUTOR_PORT` | `127.0.0.1` / `8377` | |
 | `TUTOR_PERMISSION_MODE` | `auto` | passed to `claude --permission-mode` |
 | `TUTOR_ADD_DIRS` | `~/dev` | `:`-separated extra dirs Claude may access |
+| `TUTOR_GIT_PUSH` | `1` | push after each auto-commit (`0` = commit only) |
+
+The sidebar shows plan usage (5-hour and 7-day windows) from the last Claude call.
+In a session, `!cmd` (or **Run** on a shell code block) runs a command in the workspace;
+the output goes to the tutor with your next message.
 
 ## Terminal sessions
 
@@ -40,6 +49,14 @@ python3 server.py export-instructions --title "..."   # the vault note format
 `register` imports the transcript and stores the session's cwd, so you can continue the
 session in the browser. Close it in the terminal first: two `claude` processes writing to
 the same session will fork it.
+
+## Existing experiments, search
+
+```sh
+python3 server.py adopt some-old-experiment/ --title "..."   # moves it to sessions/, adds a session
+python3 server.py search fork subreaper                      # compact: few short lines per file
+python3 server.py index                                      # rebuild vault/INDEX.md
+```
 
 ## Obsidian
 
