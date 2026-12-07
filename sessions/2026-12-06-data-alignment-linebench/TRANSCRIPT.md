@@ -2,7 +2,7 @@
 title: "Data alignment & linebench"
 tags: [transcript]
 created: 2026-12-07 03:28:38
-state: {"topic": "Data alignment (and why linebench exists)", "focus": "what \"aligned\" means", "skills": [{"name": "what \"aligned\" means", "level": 1}, {"name": "what the C standard says", "level": 1}, {"name": "what hardware does (traps vs. ok)", "level": 1}, {"name": "cache lines & why splits happen", "level": 1}, {"name": "the cost of a split (linebench)", "level": null}, {"name": "safe unaligned reads (memcpy)", "level": null}, {"name": "linebench mechanics", "level": null}]}
+state: {"topic": "Data alignment (and why linebench exists)", "focus": "what \"aligned\" means", "skills": [{"name": "what \"aligned\" means", "level": 2}, {"name": "what the C standard says", "level": 1}, {"name": "what hardware does (traps vs. ok)", "level": 1}, {"name": "cache lines & why splits happen", "level": 1}, {"name": "the cost of a split (linebench)", "level": null}, {"name": "safe unaligned reads (memcpy)", "level": null}, {"name": "linebench mechanics", "level": null}]}
 ---
 
 # Data alignment & linebench
@@ -336,3 +336,15 @@ Oh right right it could only be at the even addresses in that 64 byte range
 Right, but that restates the rule. The question was *why* following it prevents a split. Let's test it on a bigger type, where it's harder to answer just by picturing it.
 
 **Question:** Take a `uint64_t` at the **last** 8-aligned offset inside a 64-byte line. What is that offset, and which byte offsets does the value cover? Then suppose cache lines were 60 bytes long, starting at multiples of 60. Would "align to a multiple of 8" still guarantee no split? Give a concrete address to show it.
+
+**You** · 2026-12-07 13:07:14
+
+It prevents a spill because you can never go over that 64 byte range. Going back to your example if our addresses are 0 to 63 then we'd start a uint16 at 0-2 and the last one would be from 62-63 wouldn't it?
+
+**Tutor** · 2026-12-07 13:07:22
+
+Yes, the last one covers bytes 62–63. One slip: the first one covers bytes **0–1**, not 0–2, because a `uint16_t` is 2 bytes. Look at what you've drawn: the even starting points divide the line into 32 two-byte slots that fit exactly, 0–1, 2–3, …, 62–63. None of them can hang off the end. That's the real reason the rule works, and "you can never go over the range" is only a restatement of it.
+
+Now check that this picture holds for other sizes too. You skipped this part last time:
+
+**Question:** For a `uint64_t` at the last 8-aligned offset in a 64-byte line, what is the offset and which bytes does it cover? Then, if cache lines were **60** bytes (starting at multiples of 60), would aligning to a multiple of 8 still prevent splits? Give a concrete address that shows your answer.
