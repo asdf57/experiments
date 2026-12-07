@@ -316,3 +316,13 @@ So "an offset of 5 is fine at the cache level" is true for x86 performance. It d
 That leaves the reason CPUs and C picked this rule (multiple of the size) and not some other rule. My last question gets at that:
 
 **Question:** With 64-byte lines starting at multiples of 64, can a `uint16_t` at an even address ever have its 2 bytes split across two lines? Why or why not? Does the same answer hold for a `uint64_t` at a multiple of 8?
+
+**You** · 2026-12-07 13:05:03
+
+No because we can fill in a uint16 anywhere in a 64 byte address space because 64 mod 2 is 0
+
+**Tutor** · 2026-12-07 13:05:13
+
+You have the right answer ("no") and the right key fact (64 is a multiple of 2). The argument connecting them is off, though. "We can fill in a uint16 anywhere" isn't true, and the rest of the reasoning depends on it.
+
+**Question:** Put a `uint16_t` at offset 63 within a line, so its address is 64k + 63. Which bytes does it cover, and in which lines? Then restate your argument so it explains *why* an even starting address rules that case out. Use the fact that the address is even, not just that 64 is.
