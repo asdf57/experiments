@@ -1,0 +1,483 @@
+#!/usr/bin/env python3
+"""Socratic tutor web UI: each turn is a `claude -p --resume` call; state lives in SQLite.
+
+  python3 server.py                          serve the UI
+  python3 server.py register --title T       add/refresh the calling Claude Code session
+  python3 server.py export-instructions --title T   print the vault note format
+"""
+import argparse
+import json
+import os
+import re
+import sqlite3
+import subprocess
+import threading
+import uuid
+from datetime import date
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+APP = Path(__file__).resolve().parent
+ROOT = APP.parent                      # ~/dev/experiments: default cwd for Claude
+VAULT = ROOT / "vault"
+SESSIONS = ROOT / "sessions"            # one workspace dir per session
+DB = APP / "tutor.db"
+LIMITS = APP / "limits.json"            # latest rate_limit_event from any claude run
+HOST = os.environ.get("TUTOR_HOST", "127.0.0.1")
+PORT = int(os.environ.get("TUTOR_PORT", "8377"))
+PERMISSION_MODE = os.environ.get("TUTOR_PERMISSION_MODE", "auto")
+EXTRA_DIRS = os.environ.get("TUTOR_ADD_DIRS", str(Path.home() / "dev")).split(":")
+SKILL = Path.home() / ".claude/skills/socratic-tutor/SKILL.md"
+PROJECTS = Path.home() / ".claude/projects"
+
+STATE_RE = re.compile(r"<state>\s*(\{.*?\})\s*</state>", re.S)
+REMINDER_RE = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
+busy = set()
+busy_lock = threading.Lock()
+
+
+def system_prompt(sess):
+    skill = SKILL.read_text()
+    skill = re.sub(r"\A---.*?---\s*", "", skill, flags=re.S)  # drop frontmatter
+    return (skill + "\n\n" + (APP / "prompt.md").read_text() +
+            f"\n\nThis session's workspace: {sess['workspace']}\n")
+
+
+def db():
+    conn = sqlite3.connect(DB)
+    conn.row_factory = sqlite3.Row
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS sessions (
+            id INTEGER PRIMARY KEY,
+            title TEXT NOT NULL,
+            claude_sid TEXT NOT NULL UNIQUE,
+            cwd TEXT,                      -- where `claude --resume` must run; NULL = ROOT
+            workspace TEXT,                -- this session's code dir, with RUN.md
+            started INTEGER NOT NULL DEFAULT 0,
+            state TEXT,
+            created TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE TABLE IF NOT EXISTS messages (
+            id INTEGER PRIMARY KEY,
+            session_id INTEGER NOT NULL REFERENCES sessions(id),
+            role TEXT NOT NULL,            -- user | assistant | export | error
+            content TEXT NOT NULL,
+            cost REAL,
+            created TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+    """)
+    if "workspace" not in [r[1] for r in conn.execute("PRAGMA table_info(sessions)")]:
+        conn.execute("ALTER TABLE sessions ADD COLUMN workspace TEXT")
+    return conn
+
+
+def make_workspace(title):
+    slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:50] or "session"
+    ws = SESSIONS / f"{date.today().isoformat()}-{slug}"
+    n = 2
+    while ws.exists():
+        ws = SESSIONS / f"{date.today().isoformat()}-{slug}-{n}"
+        n += 1
+    ws.mkdir(parents=True)
+    (VAULT / "Workspaces").parent.mkdir(parents=True, exist_ok=True)
+    if not (VAULT / "Workspaces").exists():
+        (VAULT / "Workspaces").symlink_to("../sessions")
+    return str(ws)
+
+
+def split_state(text):
+    """Strip <state> blocks from a reply; return (text, last state as JSON string or None)."""
+    states = STATE_RE.findall(text)
+    state = None
+    if states:
+        try:
+            state = json.dumps(json.loads(states[-1]))
+        except json.JSONDecodeError:
+            pass
+    return STATE_RE.sub("", text).strip(), state
+
+
+def stream_claude(sess, prompt, emit):
+    """One Claude Code turn, streamed. Calls emit(event) as it goes; returns (parts, cost).
+    parts are ("text", str) or ("tool", {"id", "name", "input", "output"}) in order."""
+    cmd = ["claude", "-p", prompt, "--output-format", "stream-json", "--verbose",
+           "--include-partial-messages", "--permission-mode", PERMISSION_MODE,
+           "--append-system-prompt", system_prompt(sess)]
+    for d in EXTRA_DIRS + [str(ROOT)]:
+        cmd += ["--add-dir", d]
+    cmd += ["--resume" if sess["started"] else "--session-id", sess["claude_sid"]]
+    p = subprocess.Popen(cmd, cwd=sess["cwd"] or ROOT, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    watchdog = threading.Timer(1800, p.kill)
+    watchdog.start()
+    parts, tools, final, junk = [], {}, None, []
+    try:
+        for line in p.stdout:
+            try:
+                d = json.loads(line)
+            except json.JSONDecodeError:
+                junk.append(line)
+                continue
+            kind = d.get("type")
+            if d.get("parent_tool_use_id"):     # a subagent's own traffic
+                continue
+            if kind == "stream_event":
+                e = d["event"]
+                if e.get("type") == "content_block_delta" and e["delta"].get("type") == "text_delta":
+                    emit({"t": "text", "d": e["delta"]["text"]})
+            elif kind == "assistant":
+                for c in d["message"]["content"]:
+                    if c["type"] == "text":
+                        parts.append(("text", c["text"]))
+                    elif c["type"] == "tool_use":
+                        tool = {"id": c["id"], "name": c["name"], "input": c["input"], "output": None}
+                        tools[c["id"]] = tool
+                        parts.append(("tool", tool))
+                        emit({"t": "tool", "name": c["name"], "input": c["input"]})
+            elif kind == "user":
+                for c in d["message"]["content"]:
+                    if isinstance(c, dict) and c.get("type") == "tool_result" and c["tool_use_id"] in tools:
+                        out = c.get("content")
+                        if isinstance(out, list):
+                            out = "\n".join(x.get("text", "") for x in out if isinstance(x, dict))
+                        out = str(out or "")[:8000]
+                        tools[c["tool_use_id"]]["output"] = out
+                        emit({"t": "result", "output": out, "error": bool(c.get("is_error"))})
+            elif kind == "rate_limit_event":
+                LIMITS.write_text(json.dumps(d["rate_limit_info"] | {"seen": d.get("written_at")}))
+                emit({"t": "limits"})
+            elif kind == "result":
+                final = d
+    finally:
+        p.wait()
+        watchdog.cancel()
+    if final is None or (final.get("is_error") and not parts):
+        msg = (final or {}).get("result") or "".join(junk[-20:]).strip() or f"claude exited {p.returncode}"
+        raise RuntimeError(msg)
+    return parts, final.get("total_cost_usd")
+
+
+def turn(sid, role, prompt, shown, emit):
+    """Store the user's message, stream a Claude turn, store the reply. Caller holds `busy`."""
+    conn = db()
+    sess = conn.execute("SELECT * FROM sessions WHERE id=?", (sid,)).fetchone()
+    if shown is not None:
+        conn.execute("INSERT INTO messages(session_id, role, content) VALUES (?,?,?)",
+                     (sid, "user", shown))
+        conn.commit()
+    if not sess["started"]:
+        prior = conn.execute("SELECT role, content FROM messages WHERE session_id=? "
+                             "AND role IN ('user','assistant') ORDER BY id", (sid,)).fetchall()
+        prior = prior[:-1] if shown is not None else prior   # minus the message just added
+        if prior:
+            hist = "\n\n".join(f"[{r['role']}]\n{r['content']}" for r in prior)
+            prompt = ("This session continues an earlier tutoring conversation, imported below. "
+                      "Pick up exactly where it left off (same skill map, same pending question).\n\n"
+                      f"<earlier-conversation>\n{hist}\n</earlier-conversation>\n\n{prompt}")
+    try:
+        parts, cost = stream_claude(sess, prompt, emit)
+    except RuntimeError as e:
+        if not sess["started"]:  # first call may have half-created the session; start fresh
+            conn.execute("UPDATE sessions SET claude_sid=? WHERE id=?", (str(uuid.uuid4()), sid))
+        conn.execute("INSERT INTO messages(session_id, role, content) VALUES (?,?,?)",
+                     (sid, "error", str(e)))
+        conn.commit()
+        record(sid, "error")
+        return emit({"t": "error", "error": str(e)})
+    state, rows = sess["state"], []
+    for kind, val in parts:
+        if kind == "tool":
+            rows.append(("tool", json.dumps({k: val[k] for k in ("name", "input", "output")})))
+            continue
+        text, s = split_state(val)
+        state = s or state
+        if text:
+            rows.append((role, text))
+    for i, (r, content) in enumerate(rows):
+        conn.execute("INSERT INTO messages(session_id, role, content, cost) VALUES (?,?,?,?)",
+                     (sid, r, content, cost if i == len(rows) - 1 else None))
+    conn.execute("UPDATE sessions SET started=1, state=?, updated=CURRENT_TIMESTAMP WHERE id=?",
+                 (state, sid))
+    conn.commit()
+    emit({"t": "done"})
+    record(sid, "export" if role == "export" else "turn")
+
+
+def with_shell_context(conn, sid, text):
+    """Prefix the commands the learner ran since Claude last spoke, so the tutor sees them."""
+    last = conn.execute("SELECT COALESCE(MAX(id), 0) FROM messages WHERE session_id=? "
+                        "AND role IN ('assistant','export','tool')", (sid,)).fetchone()[0]
+    runs = [json.loads(r[0]) for r in conn.execute(
+        "SELECT content FROM messages WHERE session_id=? AND role='shell' AND id>? ORDER BY id",
+        (sid, last))]
+    if not runs:
+        return text
+    ctx = "\n\n".join(f"$ {r['cmd']}\n{r['output']}(exit {r['code']})" for r in runs)
+    return f"[Commands I ran in the session's directory since your last reply:]\n```\n{ctx}\n```\n\n{text}"
+
+
+def run_shell(sess, cmd):
+    try:
+        p = subprocess.run(["bash", "-lc", cmd], cwd=sess["cwd"] or ROOT, stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True, timeout=120)
+        out, code = p.stdout + p.stderr, p.returncode
+    except subprocess.TimeoutExpired as e:
+        out, code = (e.stdout or b"").decode(errors="replace") + "\n[killed after 120s]\n", -9
+    if len(out) > 20000:
+        out = out[:10000] + "\n[... truncated ...]\n" + out[-10000:]
+    return {"cmd": cmd, "output": out, "code": code}
+
+
+git_lock = threading.Lock()
+
+
+def git_commit(msg):
+    """Commit the tutor's own paths (never anything else in the repo). Best effort."""
+    paths = ["sessions", "vault", "tutor", ".gitignore"]
+    with git_lock:
+        try:
+            subprocess.run(["git", "add", "-A", "--", *paths], cwd=ROOT, check=True,
+                           capture_output=True)
+            if subprocess.run(["git", "diff", "--cached", "--quiet", "--", *paths],
+                              cwd=ROOT).returncode == 0:
+                return
+            subprocess.run(["git", "commit", "-q", "-m", msg, "--", *paths], cwd=ROOT,
+                           check=True, capture_output=True)
+        except (subprocess.CalledProcessError, OSError) as e:
+            print(f"git commit failed: {getattr(e, 'stderr', b'') or e}")
+
+
+def write_transcript(conn, sid):
+    """Mirror the session into <workspace>/TRANSCRIPT.md: the git-tracked, Obsidian-readable record."""
+    sess = conn.execute("SELECT * FROM sessions WHERE id=?", (sid,)).fetchone()
+    if not sess["workspace"]:
+        return
+    who = {"user": "**You**", "assistant": "**Tutor**", "export": "**Export**", "error": "**Error**"}
+    out = [f"---\ntitle: \"{sess['title']}\"\ntags: [transcript]\ncreated: {sess['created']}\n"
+           f"state: {sess['state'] or 'null'}\n---\n\n# {sess['title']}\n"]
+    for m in conn.execute("SELECT role, content, created FROM messages WHERE session_id=? ORDER BY id", (sid,)):
+        if m["role"] in ("tool", "shell"):
+            r = json.loads(m["content"])
+            head = (f"Tutor ran {r['name']}: `{json.dumps(r['input'])[:150]}`" if m["role"] == "tool"
+                    else f"You ran `{r['cmd']}` (exit {r['code']})")
+            body = (r.get("output") or "").rstrip().replace("```", "ʼʼʼ")
+            out.append(f"> [!example]- {head}\n" + "\n".join("> " + l for l in f"```\n{body}\n```".split("\n")) + "\n")
+        else:
+            out.append(f"{who.get(m['role'], m['role'])} · {m['created']}\n\n{m['content']}\n")
+    Path(sess["workspace"], "TRANSCRIPT.md").write_text("\n".join(out))
+
+
+def record(sid, what):
+    """After any change to a session: refresh its transcript, then commit."""
+    conn = db()
+    write_transcript(conn, sid)
+    title = conn.execute("SELECT title FROM sessions WHERE id=?", (sid,)).fetchone()[0]
+    git_commit(f"tutor: {title}: {what}")
+
+
+def export_prompt(title, workspace):
+    ws_link = f"Workspaces/{Path(workspace).name}/RUN"
+    note = f"vault/Sessions/{date.today().isoformat()} {re.sub(r'[\\\\/:*?\"<>|#^\\[\\]]', '', title)}.md"
+    return f"""Export this tutoring session to the Obsidian vault at {ROOT}/vault (pause tutoring for this turn).
+
+1. Write `{ROOT}/{note}` (overwrite it if it exists; this may be a re-export). Use YAML
+   frontmatter (date, topic, tags, skills as a name->level map), then sections: Summary, Skill
+   map (a table), What I can now explain (only what the learner actually demonstrated, not what
+   you told them), Misconceptions corrected, Open questions / next steps, Code & experiments
+   (paths relative to ~/dev). Use [[wikilinks]] for concepts. Link the session's code with
+   [[{ws_link}|RUN.md]] (the vault's Workspaces/ folder is a symlink to {SESSIONS}).
+2. For each core concept, create or update `{ROOT}/vault/Topics/<Concept>.md`: a short evergreen
+   note in your own words with a link back to [[{Path(note).stem}]]. Merge into an existing
+   note instead of duplicating, and keep what is already there.
+
+3. Link the full conversation with [[Workspaces/{Path(workspace).name}/TRANSCRIPT|transcript]].
+4. Make sure `{workspace}/RUN.md` is complete and up to date (see "Session workspace"),
+   and that it links back to [[{Path(note).stem}]].
+
+Reply with only the list of files you wrote. Do not include a state block."""
+
+
+def read_transcript(claude_sid):
+    """Return (cwd, [(role, text)]) from a Claude Code session transcript."""
+    files = list(PROJECTS.glob(f"*/{claude_sid}.jsonl"))
+    if not files:
+        raise SystemExit(f"no transcript for session {claude_sid} under {PROJECTS}")
+    cwd, msgs = None, []
+    for line in files[0].open():
+        d = json.loads(line)
+        cwd = cwd or d.get("cwd")
+        if d.get("isSidechain") or d.get("isMeta"):
+            continue
+        content = (d.get("message") or {}).get("content")
+        if d.get("type") == "user" and isinstance(content, str):
+            text = REMINDER_RE.sub("", content).strip()
+            if text:
+                msgs.append(("user", text))
+        elif d.get("type") == "assistant" and isinstance(content, list):
+            text = "\n\n".join(c["text"] for c in content if c.get("type") == "text").strip()
+            if not text:
+                continue
+            if msgs and msgs[-1][0] == "assistant":  # one bubble per turn
+                msgs[-1] = ("assistant", msgs[-1][1] + "\n\n" + text)
+            else:
+                msgs.append(("assistant", text))
+    return cwd, msgs
+
+
+def register(title, state, claude_sid):
+    cwd, msgs = read_transcript(claude_sid)
+    msgs = [(role, split_state(text)[0]) for role, text in msgs]
+    conn = db()
+    row = conn.execute("SELECT id FROM sessions WHERE claude_sid=?", (claude_sid,)).fetchone()
+    if row:
+        sid = row["id"]
+        ws = conn.execute("SELECT workspace FROM sessions WHERE id=?", (sid,)).fetchone()[0]
+        ws = ws or make_workspace(title)
+        conn.execute("UPDATE sessions SET title=?, cwd=?, workspace=?, started=1, "
+                     "state=COALESCE(?, state), updated=CURRENT_TIMESTAMP WHERE id=?",
+                     (title, cwd, ws, state, sid))
+        conn.execute("DELETE FROM messages WHERE session_id=? AND role IN ('user','assistant')", (sid,))
+    else:
+        ws = make_workspace(title)
+        sid = conn.execute("INSERT INTO sessions(title, claude_sid, cwd, workspace, started, state) "
+                           "VALUES (?,?,?,?,1,?)", (title, claude_sid, cwd, ws, state)).lastrowid
+    conn.executemany("INSERT INTO messages(session_id, role, content) VALUES (?,?,?)",
+                     [(sid, role, text) for role, text in msgs])
+    conn.commit()
+    record(sid, "register")
+    print(f"registered session {sid} ({len(msgs)} messages) -> http://{HOST}:{PORT}/#{sid}")
+    print(f"workspace (put code + RUN.md here): {ws}")
+
+
+class Handler(BaseHTTPRequestHandler):
+    def send(self, code, body, ctype="application/json"):
+        data = body if isinstance(body, bytes) else json.dumps(body).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def body(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        return json.loads(self.rfile.read(n) or b"{}")
+
+    def do_GET(self):
+        parts = self.path.strip("/").split("/")
+        if self.path == "/":
+            return self.send(200, (APP / "index.html").read_bytes(), "text/html; charset=utf-8")
+        if parts == ["api", "limits"]:
+            return self.send(200, json.loads(LIMITS.read_text()) if LIMITS.exists() else {})
+        conn = db()
+        if parts == ["api", "sessions"]:
+            rows = conn.execute("SELECT id, title, state, updated FROM sessions ORDER BY updated DESC")
+            return self.send(200, [dict(r) | {"busy": r["id"] in busy} for r in rows])
+        if len(parts) == 3 and parts[:2] == ["api", "sessions"]:
+            sid = int(parts[2])
+            sess = conn.execute("SELECT * FROM sessions WHERE id=?", (sid,)).fetchone()
+            if not sess:
+                return self.send(404, {"error": "no such session"})
+            msgs = conn.execute("SELECT role, content, cost, created FROM messages "
+                                "WHERE session_id=? ORDER BY id", (sid,))
+            cost = conn.execute("SELECT SUM(cost) FROM messages WHERE session_id=?", (sid,)).fetchone()[0]
+            return self.send(200, dict(sess) | {"busy": sid in busy, "cost": cost or 0,
+                                                "messages": [dict(m) for m in msgs]})
+        self.send(404, {"error": "not found"})
+
+    def stream(self, sid, fn):
+        """Run fn(emit) as an NDJSON stream, holding the session's busy flag."""
+        with busy_lock:
+            if sid in busy:
+                return self.send(409, {"error": "this session is already waiting on Claude"})
+            busy.add(sid)
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-ndjson")
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            gone = False
+
+            def emit(ev):
+                nonlocal gone
+                if gone:
+                    return          # browser left; keep going so the turn is still stored
+                try:
+                    self.wfile.write((json.dumps(ev) + "\n").encode())
+                    self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError):
+                    gone = True
+            fn(emit)
+        finally:
+            with busy_lock:
+                busy.discard(sid)
+
+    def do_POST(self):
+        parts = self.path.strip("/").split("/")
+        if parts == ["api", "sessions"]:
+            title = (self.body().get("title") or "").strip() or "Untitled"
+            ws = make_workspace(title)
+            conn = db()
+            cur = conn.execute("INSERT INTO sessions(title, claude_sid, cwd, workspace) VALUES (?,?,?,?)",
+                               (title, str(uuid.uuid4()), ws, ws))
+            conn.commit()
+            record(cur.lastrowid, "new session")
+            return self.send(200, {"id": cur.lastrowid})
+        if len(parts) == 4 and parts[:2] == ["api", "sessions"]:
+            sid = int(parts[2])
+            conn = db()
+            sess = conn.execute("SELECT * FROM sessions WHERE id=?", (sid,)).fetchone()
+            if not sess:
+                return self.send(404, {"error": "no such session"})
+            if parts[3] == "message":
+                text = (self.body().get("text") or "").strip()
+                if not text:
+                    return self.send(400, {"error": "empty message"})
+                prompt = with_shell_context(conn, sid, text)
+                return self.stream(sid, lambda emit: turn(sid, "assistant", prompt, text, emit))
+            if parts[3] == "export":
+                (VAULT / "Sessions").mkdir(parents=True, exist_ok=True)
+                (VAULT / "Topics").mkdir(parents=True, exist_ok=True)
+                prompt = export_prompt(sess["title"], sess["workspace"])
+                return self.stream(sid, lambda emit: turn(sid, "export", prompt, None, emit))
+            if parts[3] == "shell":
+                cmd = (self.body().get("cmd") or "").strip()
+                if not cmd:
+                    return self.send(400, {"error": "empty command"})
+                run = run_shell(sess, cmd)
+                conn.execute("INSERT INTO messages(session_id, role, content) VALUES (?,?,?)",
+                             (sid, "shell", json.dumps(run)))
+                conn.execute("UPDATE sessions SET updated=CURRENT_TIMESTAMP WHERE id=?", (sid,))
+                conn.commit()
+                record(sid, f"ran {cmd[:60]}")
+                return self.send(200, run)
+        self.send(404, {"error": "not found"})
+
+    def log_message(self, fmt, *args):
+        pass
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("cmd", nargs="?", default="serve",
+                    choices=["serve", "register", "export-instructions"])
+    ap.add_argument("--title", default="Untitled")
+    ap.add_argument("--state", help="skill-map JSON, same shape as the <state> block")
+    ap.add_argument("--sid", default=os.environ.get("CLAUDE_CODE_SESSION_ID"),
+                    help="Claude Code session id (default: $CLAUDE_CODE_SESSION_ID)")
+    a = ap.parse_args()
+    if a.cmd == "register":
+        if not a.sid:
+            raise SystemExit("no --sid and CLAUDE_CODE_SESSION_ID is unset")
+        register(a.title, json.dumps(json.loads(a.state)) if a.state else None, a.sid)
+    elif a.cmd == "export-instructions":
+        row = db().execute("SELECT title, workspace FROM sessions WHERE claude_sid=?", (a.sid,)).fetchone()
+        if not row:
+            raise SystemExit("this session is not registered yet: run `register` first")
+        (VAULT / "Sessions").mkdir(parents=True, exist_ok=True)
+        (VAULT / "Topics").mkdir(parents=True, exist_ok=True)
+        print(export_prompt(row["title"], row["workspace"]))
+    else:
+        db().close()
+        print(f"tutor on http://{HOST}:{PORT}  (default cwd for Claude: {ROOT})")
+        ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()

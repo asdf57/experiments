@@ -1,0 +1,9 @@
+# tutor: tutor.db is a cache of sessions/*/TRANSCRIPT.md + state; limits.json is ephemeral
+tutor/tutor.db
+tutor/limits.json
+__pycache__/
+# build output in session workspaces (rebuild via RUN.md)
+sessions/**/a.out
+sessions/**/*.o
+sessions/**/build/
+vault/.obsidian/workspace*.json

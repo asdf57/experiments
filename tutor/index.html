@@ -1,0 +1,445 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Socratic Tutor</title>
+<style>
+  :root {
+    --bg: #fbfaf7; --panel: #f2efe8; --text: #1f1d1a; --muted: #6f6a60; --line: #ddd7cb;
+    --accent: #2f5d50; --accent-soft: #dcebe5; --user: #e9e4d8; --err: #9b2c2c; --code: #efebe2;
+    --warn: #a86a12;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161614; --panel: #1e1d1a; --text: #e8e4da; --muted: #9a958a; --line: #34322d;
+      --accent: #7fbfa9; --accent-soft: #23362f; --user: #2a2823; --err: #e08a8a; --code: #24231f;
+      --warn: #e0a85a;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.55 ui-sans-serif, system-ui, sans-serif; height: 100vh; display: flex; }
+  button { font: inherit; cursor: pointer; border: 1px solid var(--line); background: var(--panel);
+           color: var(--text); border-radius: 6px; padding: 6px 12px; }
+  button.primary { background: var(--accent); color: var(--bg); border-color: var(--accent); }
+  button:disabled { opacity: .5; cursor: default; }
+  textarea, input { font: inherit; color: var(--text); background: var(--bg);
+                    border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; width: 100%; }
+  textarea:focus, input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  code, pre, .mono { font-family: ui-monospace, "JetBrains Mono", monospace; }
+
+  #side { width: 260px; flex: none; background: var(--panel); border-right: 1px solid var(--line);
+          display: flex; flex-direction: column; }
+  #side h1 { font-size: 15px; margin: 0; padding: 14px 16px 10px; letter-spacing: .02em; }
+  #new { margin: 0 12px 10px; }
+  #list { overflow-y: auto; flex: 1; }
+  .item { padding: 9px 16px; cursor: pointer; border-left: 3px solid transparent; }
+  .item:hover { background: var(--bg); }
+  .item.active { background: var(--bg); border-left-color: var(--accent); }
+  .item .t { font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .item .m { font-size: 12px; color: var(--muted); display: flex; gap: 8px; align-items: center; }
+  .mini { flex: 1; height: 4px; background: var(--line); border-radius: 2px; overflow: hidden; }
+  .mini i { display: block; height: 100%; background: var(--accent); }
+  #usage { border-top: 1px solid var(--line); padding: 10px 16px 12px; font-size: 12px; color: var(--muted); }
+  #usage .u { margin-top: 6px; }
+  #usage .row { display: flex; justify-content: space-between; }
+  #usage .mini { margin-top: 3px; height: 5px; }
+  #usage .hot i { background: var(--warn); }
+  #usage .bad { color: var(--err); font-weight: 600; }
+
+  #main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  #head { padding: 10px 20px; border-bottom: 1px solid var(--line); display: flex;
+          align-items: center; gap: 12px; }
+  #head .ttl { flex: 1; min-width: 0; }
+  #head h2 { margin: 0; font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #head .sub { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #body { flex: 1; display: flex; min-height: 0; }
+  #chat { flex: 1; overflow-y: auto; padding: 20px; min-width: 0; }
+  .msg { max-width: 780px; margin: 0 auto 14px; }
+  .msg.user .bubble { background: var(--user); border-radius: 10px; padding: 10px 14px; margin-left: 15%; }
+  .msg.error .bubble { color: var(--err); font-size: 13px; white-space: pre-wrap; }
+  .msg.export .bubble { border: 1px dashed var(--accent); border-radius: 10px; padding: 10px 14px; }
+  .msg .who { font-size: 12px; color: var(--muted); margin-bottom: 2px; }
+  .msg.user .who { text-align: right; }
+  .bubble p { margin: 0 0 .7em; } .bubble p:last-child { margin-bottom: 0; }
+  .bubble :not(pre) > code { background: var(--code); padding: 1px 4px; border-radius: 4px; font-size: .9em; }
+  .bubble table { border-collapse: collapse; margin: .5em 0; font-size: 14px; }
+  .bubble td, .bubble th { border: 1px solid var(--line); padding: 4px 8px; text-align: left; }
+  .bubble ul, .bubble ol { margin: 0 0 .7em; padding-left: 1.4em; }
+  .bubble h4 { margin: .8em 0 .3em; font-size: 15px; }
+  .thinking { color: var(--muted); font-style: italic; }
+
+  .code { position: relative; margin: 0 0 .7em; }
+  .code pre { background: var(--code); padding: 10px 12px; border-radius: 6px; overflow-x: auto;
+              font-size: 13px; line-height: 1.45; margin: 0; }
+  .code .bar { position: absolute; top: 4px; right: 4px; display: flex; gap: 4px; opacity: .25; transition: opacity .15s; }
+  .code:hover .bar, .code .bar:focus-within { opacity: 1; }
+  .code .bar button { font-size: 11px; padding: 2px 8px; }
+  .code .bar .run { background: var(--accent); color: var(--bg); border-color: var(--accent); }
+  .code.runnable .bar { opacity: .85; }
+
+  details.card { max-width: 780px; margin: 0 auto 8px; border: 1px solid var(--line); border-radius: 8px;
+                 font-size: 13px; background: var(--panel); }
+  details.card summary { cursor: pointer; padding: 6px 10px; color: var(--muted); overflow: hidden;
+                         text-overflow: ellipsis; white-space: nowrap; }
+  details.card summary b { color: var(--text); font-weight: 600; }
+  details.card pre { margin: 0; padding: 8px 10px; border-top: 1px solid var(--line); max-height: 360px;
+                     overflow: auto; font-size: 12px; white-space: pre-wrap; word-break: break-word; }
+  details.card.shell { border-color: var(--accent); }
+  details.card.shell summary b { color: var(--accent); }
+  details.card .bad { color: var(--err); }
+
+  #map { width: 280px; flex: none; border-left: 1px solid var(--line); padding: 16px; overflow-y: auto; }
+  #map h3 { margin: 0 0 4px; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  #map .topic { font-weight: 600; margin-bottom: 12px; }
+  .skill { margin-bottom: 10px; font-size: 13px; }
+  .skill.focus .n { color: var(--accent); font-weight: 600; }
+  .skill .row { display: flex; justify-content: space-between; gap: 8px; }
+  .lv { display: flex; gap: 2px; margin-top: 3px; }
+  .lv i { flex: 1; height: 6px; border-radius: 2px; background: var(--line); }
+  .lv i.on { background: var(--accent); }
+  .legend { font-size: 11px; color: var(--muted); margin-top: 14px; line-height: 1.5; }
+
+  #compose { border-top: 1px solid var(--line); padding: 12px 20px; }
+  #compose .inner { max-width: 780px; margin: 0 auto; display: flex; gap: 10px; align-items: flex-end; }
+  #compose textarea { resize: none; min-height: 44px; max-height: 240px; }
+  #compose textarea.shellmode { font-family: ui-monospace, monospace; border-color: var(--accent); }
+  #compose .hint { max-width: 780px; margin: 4px auto 0; font-size: 11px; color: var(--muted); }
+  #empty { margin: auto; color: var(--muted); text-align: center; padding: 40px; max-width: 520px; }
+
+  dialog { border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--text);
+           width: min(560px, calc(100vw - 32px)); padding: 20px; }
+  dialog::backdrop { background: rgb(0 0 0 / .35); }
+  dialog label { display: block; font-size: 13px; color: var(--muted); margin: 10px 0 4px; }
+  dialog .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+
+  @media (max-width: 960px) { #map { display: none; } }
+  @media (max-width: 640px) {
+    body { flex-direction: column; }
+    #side { width: 100%; max-height: 34vh; border-right: 0; border-bottom: 1px solid var(--line); }
+    #chat, #compose, #head { padding-left: 16px; padding-right: 16px; }
+    .msg.user .bubble { margin-left: 0; }
+  }
+</style>
+</head>
+<body>
+<nav id="side">
+  <h1>Socratic Tutor</h1>
+  <button id="new" class="primary">New session</button>
+  <div id="list"></div>
+  <div id="usage"></div>
+</nav>
+<main id="main">
+  <div id="empty">Pick a session or start a new one. Each turn runs Claude Code, so the tutor
+    can read and run code. Each session gets its own workspace under
+    <code>~/dev/experiments/sessions/</code>.</div>
+</main>
+
+<dialog id="dlg">
+  <form method="dialog" id="newform">
+    <strong>New tutoring session</strong>
+    <label for="ntitle">Title</label>
+    <input id="ntitle" placeholder="Data alignment & linebench" required>
+    <label for="nfirst">What do you want to learn?</label>
+    <textarea id="nfirst" rows="5" required
+      placeholder="Help me understand ~/dev/mofs/experiments/alignment/linebench.c, especially why the buffer is sized and aligned the way it is."></textarea>
+    <div class="actions">
+      <button value="cancel" formnovalidate>Cancel</button>
+      <button value="ok" class="primary">Start</button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const RUNNABLE = new Set(['sh', 'bash', 'shell', 'zsh', 'console']);
+let current = null, session = null, pollTimer = null, waitStart = null;
+
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} :
+    {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+  const data = await r.json().catch(() => ({error: r.statusText}));
+  if (!r.ok) throw new Error(data.error || r.statusText);
+  return data;
+}
+
+// ---------- markdown (small on purpose: fences, tables, headings, lists, inline) ----------
+const codeBlocks = [];   // source text of rendered code blocks, for Run / Copy
+function codeBlock(lang, code) {
+  codeBlocks.push(code);
+  const run = RUNNABLE.has(lang);
+  return `<div class="code ${run ? 'runnable' : ''}"><div class="bar">` +
+    (run ? `<button class="run" data-code="${codeBlocks.length - 1}">Run</button>` : '') +
+    `<button class="copy" data-code="${codeBlocks.length - 1}">Copy</button></div>` +
+    `<pre><code>${esc(code)}</code></pre></div>`;
+}
+function md(src) {
+  const blocks = [];
+  src = src.replace(/```([\w+-]*)[^\n]*\n([\s\S]*?)(```|$)/g, (_, lang, code) => {
+    blocks.push(codeBlock(lang.toLowerCase(), code.replace(/\n$/, '')));
+    return `\u0000${blocks.length - 1}\u0000`;
+  });
+  const inline = s => esc(s)
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/(^|[^*\w])\*([^*\s][^*]*)\*/g, '$1<em>$2</em>')
+    .replace(/\[([^\]]+)\]\((https:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+  const block = /^\u0000(\d+)\u0000$/;
+  return src.split(/\n{2,}|(?=\u0000\d+\u0000)|(?<=\u0000\d+\u0000)/).map(chunk => {
+    const t = chunk.trim();
+    if (!t) return '';
+    if (block.test(t)) return blocks[+t.match(block)[1]];
+    const lines = t.split('\n');
+    if (lines.length >= 2 && /^\|.*\|$/.test(lines[0]) && /^\|[\s:|-]+\|$/.test(lines[1])) {
+      const cells = l => l.replace(/^\||\|$/g, '').split('|').map(c => inline(c.trim()));
+      return '<table><tr>' + cells(lines[0]).map(c => `<th>${c}</th>`).join('') + '</tr>' +
+        lines.slice(2).map(l => '<tr>' + cells(l).map(c => `<td>${c}</td>`).join('') + '</tr>').join('') + '</table>';
+    }
+    if (/^#{1,6} /.test(t) && lines.length === 1) return `<h4>${inline(t.replace(/^#+ /, ''))}</h4>`;
+    if (lines.every(l => /^\s*[-*] /.test(l) || /^\s{2,}\S/.test(l)))
+      return '<ul>' + t.split(/\n(?=\s*[-*] )/).map(l => `<li>${inline(l.replace(/^\s*[-*] /, ''))}</li>`).join('') + '</ul>';
+    if (lines.every(l => /^\s*\d+\. /.test(l) || /^\s{2,}\S/.test(l)))
+      return '<ol>' + t.split(/\n(?=\s*\d+\. )/).map(l => `<li>${inline(l.replace(/^\s*\d+\. /, ''))}</li>`).join('') + '</ol>';
+    return '<p>' + inline(t).replace(/\n/g, '<br>') + '</p>';
+  }).join('');
+}
+
+// ---------- message rendering ----------
+function toolSummary(name, input) {
+  const i = input || {};
+  const arg = i.command || i.file_path || i.pattern || i.path || i.url || i.description || JSON.stringify(i);
+  return `<b>${esc(name)}</b> ${esc(String(arg).split('\n')[0].slice(0, 140))}`;
+}
+function toolCard(t) {
+  const out = t.output == null ? '<pre class="thinking">running…</pre>' : `<pre>${esc(t.output || '(no output)')}</pre>`;
+  const body = t.name === 'Bash' || t.input?.command ? `<pre>$ ${esc(t.input.command)}</pre>${out}` :
+               (t.name === 'Read' ? out : `<pre>${esc(JSON.stringify(t.input, null, 2))}</pre>${out}`);
+  return `<details class="card"><summary>${toolSummary(t.name, t.input)}</summary>${body}</details>`;
+}
+function shellCard(r, open = false) {
+  const code = r.code === 0 ? '' : ` <span class="bad">exit ${r.code}</span>`;
+  return `<details class="card shell" ${open ? 'open' : ''}><summary><b>you ran</b> <span class="mono">$ ${esc(r.cmd)}</span>${code}</summary>` +
+         `<pre>${esc(r.output || '(no output)')}</pre></details>`;
+}
+function renderMsg(m) {
+  const who = {user: 'you', assistant: 'tutor', export: 'export to vault', error: 'error'};
+  if (m.role === 'tool') return toolCard(JSON.parse(m.content));
+  if (m.role === 'shell') return shellCard(JSON.parse(m.content));
+  return `<div class="msg ${m.role}"><div class="who">${who[m.role] || m.role}</div>
+    <div class="bubble">${m.role === 'error' ? esc(m.content) : md(m.content)}</div></div>`;
+}
+
+// ---------- sidebar: sessions + usage ----------
+function progress(state) {
+  try {
+    const s = JSON.parse(state).skills;
+    return s.reduce((a, k) => a + (k.level || 0), 0) / (5 * s.length);
+  } catch { return 0; }
+}
+async function loadList() {
+  const rows = await api('/api/sessions');
+  $('#list').innerHTML = rows.map(r => `
+    <div class="item ${r.id === current ? 'active' : ''}" data-id="${r.id}">
+      <div class="t">${esc(r.title)}</div>
+      <div class="m"><span class="mini"><i style="width:${Math.round(progress(r.state) * 100)}%"></i></span>
+        ${r.busy ? 'thinking…' : esc(r.updated.slice(0, 10))}</div>
+    </div>`).join('');
+  $('#list').querySelectorAll('.item').forEach(el => el.onclick = () => { location.hash = el.dataset.id; });
+}
+async function loadUsage() {
+  const u = await api('/api/limits').catch(() => ({}));
+  const w = u.unifiedWindows;
+  if (!w) { $('#usage').innerHTML = 'Usage appears after the first turn.'; return; }
+  const when = ts => new Date(ts * 1000).toLocaleString([], {weekday: 'short', hour: 'numeric', minute: '2-digit'});
+  const names = {five_hour: '5-hour', seven_day: '7-day'};
+  $('#usage').innerHTML = `<div class="row"><span>Plan usage</span>` +
+    `<span class="${u.status === 'allowed' ? '' : 'bad'}">${esc(u.status)}</span></div>` +
+    Object.entries(w).map(([k, v]) => {
+      const pct = Math.round(v.utilization * 100);
+      return `<div class="u"><div class="row"><span>${esc(names[k] || k)} · ${pct}%</span>
+        <span>resets ${esc(when(v.resetsAt))}</span></div>
+        <div class="mini ${pct >= 80 ? 'hot' : ''}"><i style="width:${pct}%"></i></div></div>`;
+    }).join('') +
+    (u.isUsingOverage ? '<div class="u bad">using overage</div>' : '') +
+    `<div class="u" title="as of the last Claude call">as of ${esc(new Date(u.seen).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}))}</div>`;
+}
+
+function renderMap(state) {
+  let s;
+  try { s = JSON.parse(state); } catch { s = null; }
+  if (!s) return '<h3>Skill map</h3><div class="legend">Appears after the diagnostic.</div>';
+  return `<h3>Skill map</h3><div class="topic">${esc(s.topic || '')}</div>` + (s.skills || []).map(k => `
+    <div class="skill ${k.name === s.focus ? 'focus' : ''}">
+      <div class="row"><span class="n">${esc(k.name)}</span><span>${k.level == null ? '?' : k.level}/5</span></div>
+      <div class="lv">${[1,2,3,4,5].map(i => `<i class="${k.level >= i ? 'on' : ''}"></i>`).join('')}</div>
+    </div>`).join('') +
+    `<div class="legend">0 unaware · 1 heard of it · 2 can follow · 3 with help · 4 independent · 5 can teach</div>`;
+}
+
+// ---------- session view ----------
+async function open(id) {
+  current = id;
+  clearInterval(pollTimer);
+  const s = await api('/api/sessions/' + id);
+  $('#main').innerHTML = `
+    <div id="head"><div class="ttl"><h2>${esc(s.title)}</h2>
+      <div class="sub mono" id="sub"></div></div>
+      <button id="export" title="Write a session note and topic notes into ~/dev/experiments/vault">Export to vault</button></div>
+    <div id="body"><div id="chat"></div><aside id="map"></aside></div>
+    <form id="compose"><div class="inner">
+      <textarea id="input" rows="1" placeholder="Answer…  (!cmd runs a shell command)"></textarea>
+      <button class="primary" id="send">Send</button></div>
+      <div class="hint">Enter to send · Shift+Enter for a newline · start with ! to run a command in the session directory</div></form>`;
+  paint(s);
+  $('#compose').onsubmit = e => { e.preventDefault(); send(); };
+  const input = $('#input');
+  input.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } };
+  input.oninput = () => {
+    input.style.height = 'auto'; input.style.height = input.scrollHeight + 'px';
+    input.classList.toggle('shellmode', input.value.startsWith('!'));
+  };
+  $('#export').onclick = () => run('/api/sessions/' + id + '/export', {});
+  $('#chat').onclick = onCodeButton;
+  loadList();
+}
+
+function paint(s) {
+  session = s;
+  const chat = $('#chat');
+  const atBottom = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 80;
+  codeBlocks.length = 0;
+  chat.innerHTML = s.messages.map(renderMsg).join('') +
+    (s.busy ? `<div class="msg"><div class="who">tutor</div><div class="bubble thinking" id="wait">thinking…</div></div>` : '') ||
+    '<div id="empty">No messages yet.</div>';
+  $('#map').innerHTML = renderMap(s.state);
+  $('#sub').textContent = `${(s.workspace || s.cwd || '').replace(/^\/home\/[^/]+/, '~')}` +
+    (s.cost ? `  ·  ≈$${s.cost.toFixed(2)} API-equivalent` : '');
+  $('#sub').title = 'Session workspace (code + RUN.md). Cost is what these turns would cost on the API; on a subscription they count toward plan usage instead.';
+  setBusy(s.busy);
+  if (atBottom || s.busy) chat.scrollTop = chat.scrollHeight;
+  clearInterval(pollTimer);
+  if (s.busy) {   // reloaded mid-turn: poll until the server finishes
+    waitStart = waitStart || Date.now();
+    pollTimer = setInterval(async () => {
+      tick();
+      const n = await api('/api/sessions/' + current).catch(() => null);
+      if (n && !n.busy) { waitStart = null; paint(n); loadList(); loadUsage(); }
+    }, 3000);
+  }
+}
+function setBusy(b) { $('#send').disabled = $('#export').disabled = b; }
+function tick() {
+  const w = $('#wait');
+  if (w && waitStart) w.textContent = `thinking… ${Math.round((Date.now() - waitStart) / 1000)}s`;
+}
+
+// Stream a Claude turn: NDJSON events {t: text|tool|result|limits|done|error}.
+async function run(path, body, userText) {
+  const id = current;
+  const chat = $('#chat');
+  if (userText) chat.insertAdjacentHTML('beforeend', renderMsg({role: 'user', content: userText}));
+  const live = document.createElement('div');
+  chat.appendChild(live);
+  live.innerHTML = `<div class="msg"><div class="who">tutor</div><div class="bubble thinking" id="wait">thinking…</div></div>`;
+  chat.scrollTop = chat.scrollHeight;
+  setBusy(true);
+  waitStart = Date.now();
+  const timer = setInterval(tick, 1000);
+  const parts = [];      // [{kind:'text', text}] | [{kind:'tool', name, input, output}]
+  const draw = () => {
+    const stick = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 120;
+    live.innerHTML = parts.map(p => p.kind === 'tool' ? toolCard(p) :
+      `<div class="msg"><div class="who">tutor</div><div class="bubble">${md(p.text.replace(/<state>[\s\S]*$/, ''))}</div></div>`).join('') +
+      (parts.length && parts.at(-1).kind === 'text' ? '' : `<div class="msg"><div class="bubble thinking" id="wait">working…</div></div>`);
+    if (stick) chat.scrollTop = chat.scrollHeight;
+  };
+  try {
+    const r = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
+    const reader = r.body.getReader(), dec = new TextDecoder();
+    let buf = '';
+    for (;;) {
+      const {value, done} = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, {stream: true});
+      const lines = buf.split('\n');
+      buf = lines.pop();
+      for (const line of lines) {
+        if (!line.trim() || current !== id) continue;
+        const ev = JSON.parse(line);
+        if (ev.t === 'text') {
+          if (!parts.length || parts.at(-1).kind !== 'text') parts.push({kind: 'text', text: ''});
+          parts.at(-1).text += ev.d;
+        } else if (ev.t === 'tool') parts.push({kind: 'tool', name: ev.name, input: ev.input, output: null});
+        else if (ev.t === 'result') { const t = parts.findLast(p => p.kind === 'tool' && p.output == null); if (t) t.output = ev.output; }
+        else if (ev.t === 'limits') loadUsage();
+        else continue;
+        draw();
+      }
+    }
+  } catch (e) {
+    if (current === id) live.insertAdjacentHTML('beforeend', renderMsg({role: 'error', content: String(e.message || e)}));
+  } finally { clearInterval(timer); waitStart = null; }
+  if (current === id) paint(await api('/api/sessions/' + id));
+  loadList();
+  loadUsage();
+}
+
+async function shell(cmd) {
+  const id = current;
+  $('#chat').insertAdjacentHTML('beforeend', `<details class="card shell" open><summary><b>you ran</b> <span class="mono">$ ${esc(cmd)}</span></summary><pre class="thinking">running…</pre></details>`);
+  $('#chat').scrollTop = $('#chat').scrollHeight;
+  try { await api('/api/sessions/' + id + '/shell', {cmd}); }
+  catch (e) { alert(e.message); }
+  if (current === id) paint(await api('/api/sessions/' + id));
+  // keep the latest command output open
+  const cards = document.querySelectorAll('details.card.shell');
+  if (cards.length) cards[cards.length - 1].open = true;
+  $('#chat').scrollTop = $('#chat').scrollHeight;
+}
+
+function send() {
+  const input = $('#input');
+  const text = input.value.trim();
+  if (!text) return;
+  if (text.startsWith('!')) {
+    if (text.length > 1) { input.value = ''; input.oninput(); shell(text.slice(1).trim()); }
+    return;
+  }
+  if ($('#send').disabled) return;
+  input.value = ''; input.oninput();
+  run('/api/sessions/' + current + '/message', {text}, text);
+}
+
+function onCodeButton(e) {
+  const b = e.target.closest('button[data-code]');
+  if (!b) return;
+  const code = codeBlocks[+b.dataset.code];
+  if (b.classList.contains('copy')) {
+    navigator.clipboard?.writeText(code);
+    b.textContent = 'Copied'; setTimeout(() => b.textContent = 'Copy', 1200);
+  } else {
+    // strip "$ " prompts from console-style blocks
+    const cmd = code.split('\n').map(l => l.replace(/^\$ /, '')).join('\n').trim();
+    shell(cmd);
+  }
+}
+
+$('#new').onclick = () => { $('#newform').reset(); $('#dlg').showModal(); };
+$('#dlg').onclose = async () => {
+  if ($('#dlg').returnValue !== 'ok') return;
+  const {id} = await api('/api/sessions', {title: $('#ntitle').value});
+  await open(id);
+  location.hash = id;
+  run('/api/sessions/' + id + '/message', {text: $('#nfirst').value}, $('#nfirst').value);
+};
+
+window.onhashchange = () => { const id = +location.hash.slice(1); if (id && id !== current) open(id); };
+loadList();
+loadUsage();
+if (+location.hash.slice(1)) open(+location.hash.slice(1));
+</script>
+</body>
+</html>
