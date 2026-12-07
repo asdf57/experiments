@@ -7,3 +7,4 @@ sessions/**/a.out
 sessions/**/*.o
 sessions/**/build/
 vault/.obsidian/workspace*.json
+tutor/*.log
