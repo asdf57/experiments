@@ -137,8 +137,9 @@
   #board .sep { width: 1px; align-self: stretch; background: var(--line); margin: 0 3px; }
   #board .status { font-size: 12px; color: var(--muted); }
   #paper { flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--line); border-radius: 8px;
-           background: #e9e6df; overscroll-behavior: contain; color-scheme: light; }
-  #sheet { position: relative; margin: 0 auto; background: #fffdf8; }
+           background: #e9e6df; overscroll-behavior: contain; color-scheme: only light; }
+  #sheet { position: relative; margin: 0 auto; background: #fffdf8; color-scheme: only light; }
+  #sheet canvas { color-scheme: only light; }   /* "only light": opt out of Chromium auto dark mode */
   #board #zoompct { min-width: 56px; font-variant-numeric: tabular-nums; }
   #sheet canvas { display: block; width: 100%; height: auto; }
   #live { position: absolute; inset: 0; touch-action: none; cursor: crosshair; }
@@ -784,7 +785,8 @@ async function initBoard(id) {
   if (board.sid !== id || !$('#cv')) return;
   const cv = $('#cv'), live = $('#live'), paper = $('#paper'), panel = $('#board'), btn = $('#boardbtn');
   board.bctx = cv.getContext('2d');
-  board.lctx = live.getContext('2d', {desynchronized: true});   // lower-latency ink where supported
+  // no {desynchronized: true}: on Android, low-latency canvases drop alpha and this overlay paints solid black
+  board.lctx = live.getContext('2d');
   $('#paperkind').value = board.paper;
   const show = on => {
     if (!on && document.activeElement?.classList.contains('boardtext')) document.activeElement.blur();
