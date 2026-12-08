@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>Socratic Tutor</title>
 <style>
   :root {
@@ -17,6 +18,7 @@
       --warn: #e0a85a;
     }
   }
+  :root { color-scheme: light dark; }   /* we have our own dark theme: browsers must not force-darken */
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text);
          font: 15px/1.55 ui-sans-serif, system-ui, sans-serif; height: 100vh; display: flex; }
@@ -134,9 +136,10 @@
   #board .sz i { display: block; border-radius: 50%; background: currentColor; }
   #board .sep { width: 1px; align-self: stretch; background: var(--line); margin: 0 3px; }
   #board .status { font-size: 12px; color: var(--muted); }
-  #paper { flex: 1; min-height: 0; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px;
-           background: #fffdf8; overscroll-behavior: contain; }
-  #sheet { position: relative; max-width: 1400px; margin: 0 auto; }
+  #paper { flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--line); border-radius: 8px;
+           background: #e9e6df; overscroll-behavior: contain; color-scheme: light; }
+  #sheet { position: relative; margin: 0 auto; background: #fffdf8; }
+  #board #zoompct { min-width: 56px; font-variant-numeric: tabular-nums; }
   #sheet canvas { display: block; width: 100%; height: auto; }
   #live { position: absolute; inset: 0; touch-action: none; cursor: crosshair; }
   #live.erasing { cursor: cell; }
@@ -344,6 +347,9 @@ async function open(id) {
             <option value="lined">Lined</option><option value="grid">Grid</option>
             <option value="dots">Dots</option><option value="plain">Plain</option>
           </select>
+          <span class="sep"></span>
+          <button id="zoomout" title="Zoom out (Ctrl+-)">−</button><button id="zoompct" title="Fit width (Ctrl+0)">100%</button><button id="zoomin" title="Zoom in (Ctrl+=)">+</button>
+          <span class="sep"></span>
           <button id="undo" title="Undo (Ctrl+Z)">Undo</button><button id="redo" title="Redo (Ctrl+Shift+Z)">Redo</button>
           <button id="clear">Clear</button>
           <button id="boarddone" class="primary done" title="Close (Esc)">Done</button>
@@ -490,7 +496,8 @@ import('/vendor/perfect-freehand.mjs').then(m => { getStroke = m.getStroke; draw
 
 const board = {sid: null, shapes: [], paper: 'lined', height: 2 * PAGE_H, undo: [], redo: [],
                tool: 'pen', color: BOARD_COLORS[0], size: 1, drawing: null, erasing: null,
-               penSeen: false, scroll: null, saveTimer: null, frame: 0, bctx: null, lctx: null};
+               penSeen: false, scroll: null, saveTimer: null, frame: 0, bctx: null, lctx: null,
+               zoom: 1, k: 1, touches: new Map(), pinch: null, sharpenTimer: null};
 
 function strokeOptions(s) {
   const hl = s.pen === 'hl';
@@ -575,11 +582,14 @@ function drawPaper(ctx) {
 }
 
 function drawBoard() {
-  const cv = $('#cv'), live = $('#live');
+  const cv = $('#cv'), live = $('#live'), sheet = $('#sheet');
   if (!cv || !board.bctx) return;
-  for (const c of [cv, live]) if (c.width !== BOARD_W || c.height !== board.height) {
-    c.width = BOARD_W; c.height = board.height;
-  }
+  // canvas pixels per board unit: sharp at any zoom, capped so huge zooms don't exhaust memory
+  const k = Math.min(3, Math.max(0.5, sheet.clientWidth / BOARD_W * (devicePixelRatio || 1)));
+  const w = Math.round(BOARD_W * k), h = Math.round(board.height * k);
+  for (const c of [cv, live]) if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+  board.k = k;
+  for (const ctx of [board.bctx, board.lctx]) ctx.setTransform(k, 0, 0, k, 0, 0);
   drawPaper(board.bctx);
   board.shapes.forEach(s => drawShape(board.bctx, s));
   drawLive();
@@ -589,6 +599,31 @@ function drawLive() {
   if (!board.lctx) return;
   board.lctx.clearRect(0, 0, BOARD_W, board.height);
   if (board.drawing) drawShape(board.lctx, board.drawing);
+}
+function exportPng() {   // whiteboard.png is always 1600 wide, whatever the zoom
+  const c = document.createElement('canvas');
+  c.width = BOARD_W; c.height = board.height;
+  const ctx = c.getContext('2d');
+  drawPaper(ctx);
+  board.shapes.forEach(s => drawShape(ctx, s));
+  return c.toDataURL('image/png');
+}
+// Zoom 1 = sheet fits the panel width (up to 1400px). (cx, cy) stays put on screen.
+function setZoom(z, cx, cy) {
+  const paper = $('#paper'), sheet = $('#sheet');
+  if (!paper) return;
+  board.zoom = Math.min(5, Math.max(0.4, z));
+  const before = sheet.getBoundingClientRect();
+  const pr = paper.getBoundingClientRect();
+  cx ??= pr.left + pr.width / 2; cy ??= pr.top + pr.height / 2;
+  const ux = (cx - before.left) / before.width, uy = (cy - before.top) / before.height;
+  sheet.style.width = Math.min(paper.clientWidth - 2, 1400) * board.zoom + 'px';
+  const after = sheet.getBoundingClientRect();
+  paper.scrollLeft += after.left + ux * after.width - cx;
+  paper.scrollTop += after.top + uy * after.height - cy;
+  $('#zoompct').textContent = Math.round(board.zoom * 100) + '%';
+  clearTimeout(board.sharpenTimer);   // CSS-stretch while gesturing; re-render sharp once it settles
+  board.sharpenTimer = setTimeout(drawBoard, 120);
 }
 function drawLiveSoon() { if (!board.frame) board.frame = requestAnimationFrame(drawLive); }
 
@@ -637,7 +672,7 @@ function grow(s) {
 function commitShape(s) {
   pushUndo();
   board.shapes.push(s);
-  if (grow(s)) drawBoard();
+  if (grow(s)) { setZoom(board.zoom); drawBoard(); }
   else { drawShape(board.bctx, s); drawLive(); }
   saveBoardSoon();
 }
@@ -660,7 +695,7 @@ function flushBoard() {
   clearTimeout(board.saveTimer);
   if (!board.sid || !$('#cv')) return;
   const {sid, shapes, paper, height} = board;
-  api(`/api/sessions/${sid}/board`, {shapes, paper, height, png: $('#cv').toDataURL('image/png')})
+  api(`/api/sessions/${sid}/board`, {shapes, paper, height, png: exportPng()})
     .then(() => boardStatus('Saved to whiteboard.png / whiteboard.json in the session workspace. Not sent to the tutor.'))
     .catch(e => boardStatus('Save failed: ' + e.message));
 }
@@ -733,6 +768,9 @@ document.addEventListener('keydown', e => {
   if (!panel || panel.hidden || /^(TEXTAREA|INPUT|SELECT)$/.test(e.target.tagName)) return;
   const k = e.key.toLowerCase();
   if (k === 'escape') { board.show?.(false); return; }
+  if ((e.ctrlKey || e.metaKey) && (k === '=' || k === '+')) { e.preventDefault(); setZoom(board.zoom * 1.25); return; }
+  if ((e.ctrlKey || e.metaKey) && k === '-') { e.preventDefault(); setZoom(board.zoom / 1.25); return; }
+  if ((e.ctrlKey || e.metaKey) && k === '0') { e.preventDefault(); setZoom(1); return; }
   if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); e.shiftKey ? undoRedo(board.redo, board.undo) : undoRedo(board.undo, board.redo); }
   else if ((e.ctrlKey || e.metaKey) && k === 'y') { e.preventDefault(); undoRedo(board.redo, board.undo); }
   else if (!e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -752,7 +790,7 @@ async function initBoard(id) {
     if (!on && document.activeElement?.classList.contains('boardtext')) document.activeElement.blur();
     panel.hidden = !on;
     document.body.classList.toggle('board-open', on);
-    if (on) drawBoard(); else flushBoard();
+    if (on) { setZoom(board.zoom); drawBoard(); } else flushBoard();
   };
   board.show = show;
   show(false);
@@ -774,6 +812,16 @@ async function initBoard(id) {
     b.classList.toggle('on', +b.dataset.size === board.size);
     b.onclick = () => { board.size = +b.dataset.size; panel.querySelectorAll('[data-size]').forEach(x => x.classList.toggle('on', x === b)); };
   });
+  $('#zoomin').onclick = () => setZoom(board.zoom * 1.25);
+  $('#zoomout').onclick = () => setZoom(board.zoom / 1.25);
+  $('#zoompct').onclick = () => setZoom(1);
+  // trackpad pinch and Ctrl+wheel arrive as wheel events with ctrlKey
+  paper.addEventListener('wheel', e => {
+    if (!e.ctrlKey && !e.metaKey) return;
+    e.preventDefault();
+    setZoom(board.zoom * Math.exp(-e.deltaY * 0.003), e.clientX, e.clientY);   // ~25% per wheel notch
+  }, {passive: false});
+  window.onresize = () => { if (!panel.hidden) setZoom(board.zoom); };
   $('#paperkind').onchange = e => { board.paper = e.target.value; drawBoard(); saveBoardSoon(); };
   $('#undo').onclick = () => undoRedo(board.undo, board.redo);
   $('#redo').onclick = () => undoRedo(board.redo, board.undo);
@@ -782,8 +830,25 @@ async function initBoard(id) {
     pushUndo(); board.shapes = []; drawBoard(); saveBoardSoon();
   };
 
+  const pinchState = () => {
+    const [a, b] = [...board.touches.values()];
+    return {d: Math.hypot(a.x - b.x, a.y - b.y), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2};
+  };
   live.onpointerdown = e => {
     if (e.pointerType === 'pen') board.penSeen = true;
+    if (e.pointerType === 'touch') {
+      if (board.drawing?.by === 'pen') return;                         // palm while the pen writes
+      board.touches.set(e.pointerId, {x: e.clientX, y: e.clientY});
+      if (board.touches.size === 2) {                                  // second finger: pinch, drop any finger ink
+        if (board.drawing?.pid !== undefined && !board.penSeen) board.drawing = null;
+        board.scroll = null;
+        board.pinch = {...pinchState(), zoom: board.zoom};
+        board.pinch.lx = board.pinch.x; board.pinch.ly = board.pinch.y;
+        drawLiveSoon();
+        return;
+      }
+      if (board.touches.size > 2) return;
+    }
     if (board.drawing || board.erasing || board.scroll) return;      // a second contact (palm) while busy
     if (e.pointerType === 'touch' && board.penSeen) {                  // pen in use: fingers scroll, palms don't ink
       board.scroll = {id: e.pointerId, y: e.clientY, top: paper.scrollTop};
@@ -805,9 +870,18 @@ async function initBoard(id) {
       : board.tool === 'rect' ? {type: 'rect', x, y, w: 0, h: 0, color: c, width: size / 2 + 1.5}
       : {type: 'arrow', x1: x, y1: y, x2: x, y2: y, color: c, width: size / 2 + 1.5};
     board.drawing.pid = e.pointerId;
+    board.drawing.by = e.pointerType;
     drawLiveSoon();
   };
   live.onpointermove = e => {
+    if (board.touches.has(e.pointerId)) board.touches.set(e.pointerId, {x: e.clientX, y: e.clientY});
+    if (board.pinch && board.touches.size >= 2) {
+      const p = pinchState(), pn = board.pinch;
+      setZoom(pn.zoom * p.d / pn.d, p.x, p.y);
+      paper.scrollLeft -= p.x - pn.lx; paper.scrollTop -= p.y - pn.ly;   // two-finger pan
+      pn.lx = p.x; pn.ly = p.y;
+      return;
+    }
     if (board.scroll?.id === e.pointerId) { paper.scrollTop = board.scroll.top - (e.clientY - board.scroll.y); return; }
     const events = e.getCoalescedEvents?.().length ? e.getCoalescedEvents() : [e];   // every pen sample, not one per frame
     if (board.erasing?.id === e.pointerId) { events.forEach(ev => eraseAt(...boardPos(ev))); return; }
@@ -825,6 +899,8 @@ async function initBoard(id) {
     drawLiveSoon();
   };
   live.onpointerup = live.onpointercancel = e => {
+    board.touches.delete(e.pointerId);
+    if (board.pinch) { if (board.touches.size < 2) board.pinch = null; return; }
     if (board.scroll?.id === e.pointerId) { board.scroll = null; return; }
     if (board.erasing?.id === e.pointerId) {
       if (board.erasing.hit) saveBoardSoon();
@@ -834,7 +910,7 @@ async function initBoard(id) {
     const d = board.drawing;
     if (!d || d.pid !== e.pointerId) return;
     board.drawing = null;
-    delete d.pid;
+    delete d.pid; delete d.by;
     if (d.type === 'rect') {
       if (d.w < 0) { d.x += d.w; d.w = -d.w; }
       if (d.h < 0) { d.y += d.h; d.h = -d.h; }
