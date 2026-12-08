@@ -34,6 +34,8 @@ make Claude Code run commands as you. Over Tailscale, use `TUTOR_HOST=<tailscale
 | `TUTOR_AUTOSAVE_SECS` | `300` | also commit + push notes edited directly in Obsidian |
 
 The sidebar shows plan usage (5-hour and 7-day windows) from the last Claude call.
+**Whiteboard** (header button): your scratch pad, autosaved as `whiteboard.png` / `.json` in the
+workspace and committed with it. It is never sent to the tutor (images cost tokens every turn).
 In a session, `!cmd` (or **Run** on a shell code block) runs a command in the workspace;
 the output goes to the tutor with your next message.
 
