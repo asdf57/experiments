@@ -137,8 +137,8 @@
   #board .sep { width: 1px; align-self: stretch; background: var(--line); margin: 0 3px; }
   #board .status { font-size: 12px; color: var(--muted); }
   #paper { flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--line); border-radius: 8px;
-           background: #e9e6df; overscroll-behavior: contain; color-scheme: only light; }
-  #sheet { position: relative; margin: 0 auto; background: #fffdf8; color-scheme: only light; }
+           background: #0f1012; overscroll-behavior: contain; color-scheme: only light; }
+  #sheet { position: relative; margin: 0 auto; background: #1c1d20; color-scheme: only light; }
   #sheet canvas { color-scheme: only light; }   /* "only light": opt out of Chromium auto dark mode */
   #board #zoompct { min-width: 56px; font-variant-numeric: tabular-nums; }
   #sheet canvas { display: block; width: 100%; height: auto; }
@@ -340,13 +340,17 @@ async function open(id) {
           <button data-tool="rect" title="Box (B)">Box</button>
           <button data-tool="arrow" title="Arrow (A)">Arrow</button>
           <span class="sep"></span>
-          ${BOARD_COLORS.map((c, i) => `<button class="sw ${i ? '' : 'on'}" data-color="${c}" style="background:${c}" aria-label="color ${c}"></button>`).join('')}
+          ${BOARD_COLORS.map((c, i) => `<button class="sw ${i ? '' : 'on'}" data-color="${c}" data-swatch="${c}" aria-label="color ${c}"></button>`).join('')}
           <span class="sep"></span>
           ${BOARD_SIZES.map((s, i) => `<button class="sz ${i === 1 ? 'on' : ''}" data-size="${i}" title="${['Fine', 'Medium', 'Bold'][i]}"><i style="width:${4 + i * 4}px;height:${4 + i * 4}px"></i></button>`).join('')}
           <span class="sep"></span>
+          <select id="theme" title="Paper colour"><option value="dark">Dark</option><option value="light">Light</option></select>
           <select id="paperkind" title="Paper">
             <option value="lined">Lined</option><option value="grid">Grid</option>
             <option value="dots">Dots</option><option value="plain">Plain</option>
+          </select>
+          <select id="glide" title="Ink feel: how far the ink glides behind the pen">
+            <option value="off">Ink: instant</option><option value="light">Ink: glide</option><option value="smooth">Ink: silky</option>
           </select>
           <span class="sep"></span>
           <button id="zoomout" title="Zoom out (Ctrl+-)">−</button><button id="zoompct" title="Fit width (Ctrl+0)">100%</button><button id="zoomin" title="Zoom in (Ctrl+=)">+</button>
@@ -491,6 +495,11 @@ function send() {
 const BOARD_COLORS = ['#1f1d1a', '#2b5b9b', '#9b2c2c', '#2f5d50', '#a86a12'];
 const BOARD_SIZES = [3, 6, 11];          // pen diameters, in board units
 const BOARD_W = 1600, PAGE_H = 1000;
+// Colours are stored as the light-paper value; dark paper draws a lighter twin (black ink becomes white).
+const DARK_INK = {'#1f1d1a': '#eeeae0', '#2b5b9b': '#82b4f2', '#9b2c2c': '#f28b82', '#2f5d50': '#7fd0ad', '#a86a12': '#f2b65e'};
+const PAPERS = {light: {bg: '#fffdf8', line: '#d6e2ee', margin: '#efcdc8', grid: '#e9e4d9', dot: '#d3ccbf'},
+                dark:  {bg: '#1c1d20', line: '#323b46', margin: '#4d3536', grid: '#2c2f34', dot: '#474b52'}};
+const inkColor = c => board.theme === 'dark' ? DARK_INK[c] || c : c;
 let getStroke = null;
 import('/vendor/perfect-freehand.mjs').then(m => { getStroke = m.getStroke; drawBoard(); })
   .catch(e => console.error('perfect-freehand failed to load; using plain strokes', e));
@@ -499,14 +508,25 @@ const board = {sid: null, shapes: [], paper: 'lined', height: 2 * PAGE_H, undo: 
                tool: 'pen', color: BOARD_COLORS[0], size: 1, drawing: null, erasing: null,
                penSeen: false, scroll: null, saveTimer: null, frame: 0, bctx: null,
                zoom: 1, k: 1, touches: new Map(), pinch: null, sharpenTimer: null,
-               page: null, vctx: null, dirty: null, predicted: [], lowLatency: false};
+               page: null, vctx: null, dirty: null, predicted: [], lowLatency: false,
+               glide: 'light', settling: null, penUp: 0, theme: 'dark'};
+// Ink glide: the drawn tip chases the pen along its exact path, closing the gap exponentially with
+// this time constant (ms). The line trails a little and then settles into the pen; nothing is cut.
+const GLIDES = {off: 0, light: 28, smooth: 55};
+try { if (GLIDES[localStorage.getItem('tutor-glide')] !== undefined) board.glide = localStorage.getItem('tutor-glide'); } catch {}
 
+function inkLength(pts) {
+  let l = 0;
+  for (let i = 1; i < pts.length; i++) l += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+  return l;
+}
 function strokeOptions(s) {
   const hl = s.pen === 'hl';
+  const taper = hl ? 0 : Math.min(s.size * 2.5, inkLength(s.points) * 0.35);
   // a real pen gets full pressure response; mouse/finger (simulated pressure) stays near the chosen size
   // streamline smooths by trailing the pointer, which reads as latency: keep it low for real pens
   return {size: s.size, thinning: hl ? 0 : s.sim ? 0.25 : 0.6, smoothing: 0.6, streamline: s.sim ? 0.45 : 0.2, simulatePressure: !!s.sim,
-          last: true, start: {taper: 0, cap: true}, end: {taper: hl ? 0 : s.size * 2.5, cap: true}};
+          last: true, start: {taper: 0, cap: true}, end: {taper, cap: true}};
 }
 function outlinePath(pts) {
   // the outline polygon, smoothed with quadratic curves through edge midpoints
@@ -523,11 +543,11 @@ function outlinePath(pts) {
 
 function drawShape(ctx, s) {
   ctx.save();
-  ctx.strokeStyle = ctx.fillStyle = s.color || '#1f1d1a';
+  ctx.strokeStyle = ctx.fillStyle = inkColor(s.color || '#1f1d1a');
   ctx.lineWidth = s.width || 3;
   ctx.lineCap = ctx.lineJoin = 'round';
   if (s.type === 'ink' && s.points?.length) {
-    if (s.pen === 'hl') { ctx.globalAlpha = 0.35; ctx.globalCompositeOperation = 'multiply'; }
+    if (s.pen === 'hl') { ctx.globalAlpha = 0.35; ctx.globalCompositeOperation = board.theme === 'dark' ? 'screen' : 'multiply'; }
     if (getStroke) ctx.fill(outlinePath(getStroke(s.points, strokeOptions(s))));
     else {
       ctx.lineWidth = s.size;
@@ -538,7 +558,7 @@ function drawShape(ctx, s) {
     ctx.beginPath(); ctx.moveTo(...s.points[0]);
     s.points.forEach(p => ctx.lineTo(...p)); ctx.stroke();
   } else if (s.type === 'rect') {
-    if (s.fill) { ctx.fillStyle = s.fill; ctx.fillRect(s.x, s.y, s.w, s.h); }
+    if (s.fill) { ctx.fillStyle = inkColor(s.fill); ctx.fillRect(s.x, s.y, s.w, s.h); }
     ctx.strokeRect(s.x, s.y, s.w, s.h);
   } else if (s.type === 'arrow') {
     const a = Math.atan2(s.y2 - s.y1, s.x2 - s.x1), h = 10 + 3 * (s.width || 3);
@@ -558,25 +578,26 @@ function drawShape(ctx, s) {
 }
 
 function drawPaper(ctx) {
-  const h = board.height;
-  ctx.fillStyle = '#fffdf8';
+  const h = board.height, P = PAPERS[board.theme] || PAPERS.dark;
+  $('#sheet') && ($('#sheet').style.background = P.bg);
+  ctx.fillStyle = P.bg;
   ctx.fillRect(0, 0, BOARD_W + 2, h + 2);   // overshoot: h * k is often fractional, leaving a half-covered last pixel row
   ctx.save();
   if (board.paper === 'lined') {
-    ctx.strokeStyle = '#d6e2ee'; ctx.lineWidth = 1.5;
+    ctx.strokeStyle = P.line; ctx.lineWidth = 1.5;
     ctx.beginPath();
     for (let y = 120; y < h; y += 48) { ctx.moveTo(0, y); ctx.lineTo(BOARD_W, y); }
     ctx.stroke();
-    ctx.strokeStyle = '#efcdc8';
+    ctx.strokeStyle = P.margin;
     ctx.beginPath(); ctx.moveTo(110, 0); ctx.lineTo(110, h); ctx.stroke();
   } else if (board.paper === 'grid') {
-    ctx.strokeStyle = '#e9e4d9'; ctx.lineWidth = 1;
+    ctx.strokeStyle = P.grid; ctx.lineWidth = 1;
     ctx.beginPath();
     for (let x = 40; x < BOARD_W; x += 40) { ctx.moveTo(x, 0); ctx.lineTo(x, h); }
     for (let y = 40; y < h; y += 40) { ctx.moveTo(0, y); ctx.lineTo(BOARD_W, y); }
     ctx.stroke();
   } else if (board.paper === 'dots') {
-    ctx.fillStyle = '#d3ccbf';
+    ctx.fillStyle = P.dot;
     for (let y = 40; y < h; y += 40) for (let x = 40; x < BOARD_W; x += 40) {
       ctx.beginPath(); ctx.arc(x, y, 2, 0, 7); ctx.fill();
     }
@@ -621,10 +642,14 @@ function drawLive() {
   if (!board.vctx) return;
   if (board.dirty) blit(board.dirty);
   board.dirty = null;
-  const d = board.drawing;
+  const d = board.drawing || board.settling;
   if (!d) return;
-  // draw toward where the pen is about to be (pointer prediction): hides about a frame of lag
-  const s = d.type === 'ink' && board.predicted.length ? {...d, points: d.points.concat(board.predicted)} : d;
+  let s = d;
+  if (d.type === 'ink') {
+    const pts = inkView(d);
+    // no glide: draw toward where the pen is about to be (pointer prediction) to hide a frame of lag
+    s = {...d, points: !GLIDES[board.glide] && board.predicted.length ? pts.concat(board.predicted) : pts};
+  }
   board.vctx.setTransform(board.k, 0, 0, board.k, 0, 0);
   drawShape(board.vctx, s);
   const b = bbox(s), pad = (s.size || s.width || 3) + 8;
@@ -655,7 +680,49 @@ function setZoom(z, cx, cy) {
   clearTimeout(board.sharpenTimer);   // CSS-stretch while gesturing; re-render sharp once it settles
   board.sharpenTimer = setTimeout(drawBoard, 120);
 }
-function drawLiveSoon() { if (!board.frame) board.frame = requestAnimationFrame(drawLive); }
+function drawLiveSoon() { if (!board.frame) board.frame = requestAnimationFrame(animate); }
+
+// ---- ink glide
+function addInkPoint(d, p) {
+  const q = d.points.at(-1), l = Math.hypot(p[0] - q[0], p[1] - q[1]);
+  if (l < 0.8) return;
+  d.points.push(p);
+  d.cum.push(d.cum.at(-1) + l);
+}
+function inkView(d) {   // the stroke up to arc length d.shown, ending on an interpolated point
+  const cum = d.cum, n = d.points.length;
+  if (!cum || d.shown >= cum[n - 1]) return d.points;
+  let lo = 1, hi = n - 1;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (cum[m] < d.shown) lo = m + 1; else hi = m; }
+  const a = d.points[lo - 1], b = d.points[lo], t = (d.shown - cum[lo - 1]) / (cum[lo] - cum[lo - 1] || 1);
+  return d.points.slice(0, lo).concat([[a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]]);
+}
+function animate(ts) {
+  board.frame = 0;
+  const d = board.drawing || board.settling;
+  let more = false;
+  if (d?.type === 'ink') {
+    const total = d.cum.at(-1), tau = GLIDES[board.glide];
+    const dt = Math.min(50, ts - (d.ts ?? ts));
+    d.ts = ts;
+    d.shown = tau ? d.shown + (total - d.shown) * (1 - Math.exp(-dt / tau)) : total;
+    if (total - d.shown < 0.4) d.shown = total;
+    more = d.shown < total;
+  }
+  drawLive();
+  if (d && d === board.settling && !more) settle();
+  else if (more) drawLiveSoon();
+}
+function finishInk(d) {   // strip live-only fields before the stroke is stored
+  delete d.pid; delete d.by; delete d.cum; delete d.shown; delete d.ts;
+  return d;
+}
+function settle() {   // a lifted stroke still gliding: finish it now
+  const d = board.settling;
+  if (!d) return;
+  board.settling = null;
+  commitShape(finishInk(d));
+}
 
 // ---- geometry for erasing and growing the paper
 function bbox(s) {
@@ -713,6 +780,7 @@ function commitShape(s) {
   saveBoardSoon();
 }
 function undoRedo(from, to) {
+  settle();
   if (!from.length) return;
   to.push(JSON.stringify(board.shapes));
   board.shapes = JSON.parse(from.pop());
@@ -730,8 +798,8 @@ function saveBoardSoon() {
 function flushBoard() {
   clearTimeout(board.saveTimer);
   if (!board.sid || !$('#cv')) return;
-  const {sid, shapes, paper, height} = board;
-  api(`/api/sessions/${sid}/board`, {shapes, paper, height, png: exportPng()})
+  const {sid, shapes, paper, theme, height} = board;
+  api(`/api/sessions/${sid}/board`, {shapes, paper, theme, height, png: exportPng()})
     .then(() => boardStatus('Saved to whiteboard.png / whiteboard.json in the session workspace. Not sent to the tutor.'))
     .catch(e => boardStatus('Save failed: ' + e.message));
 }
@@ -739,11 +807,11 @@ async function loadBoard(id) {
   const b = await api(`/api/sessions/${id}/board`).catch(() => ({}));
   const shapes = Array.isArray(b.shapes) ? b.shapes : [];
   const bottom = Math.max(0, ...shapes.map(s => bbox(s)[3]));
-  return {shapes, paper: b.paper || 'lined', height: Math.max(b.height || 0, 2 * PAGE_H, Math.ceil((bottom + 400) / PAGE_H) * PAGE_H)};
+  return {shapes, paper: b.paper || 'lined', theme: b.theme || 'dark', height: Math.max(b.height || 0, 2 * PAGE_H, Math.ceil((bottom + 400) / PAGE_H) * PAGE_H)};
 }
 // If whiteboard.json was edited outside the page (by hand, or by the tutor when asked), redraw it.
 async function syncBoard(id) {
-  if (board.sid !== id || board.drawing) return;
+  if (board.sid !== id || board.drawing || board.settling) return;
   const b = await loadBoard(id);
   if (JSON.stringify(b.shapes) === JSON.stringify(board.shapes)) return;
   pushUndo();
@@ -772,7 +840,7 @@ function openTextBox(x, y) {
   const sheet = $('#sheet'), scale = sheet.clientWidth / BOARD_W, color = board.color;
   const ta = document.createElement('textarea');
   ta.className = 'boardtext';
-  Object.assign(ta.style, {left: x * scale + 'px', top: y * scale + 'px', fontSize: 28 * scale + 'px', color});
+  Object.assign(ta.style, {left: x * scale + 'px', top: y * scale + 'px', fontSize: 28 * scale + 'px', color: inkColor(color)});
   ta.rows = 1;
   sheet.appendChild(ta);
   setTimeout(() => ta.focus());
@@ -816,7 +884,8 @@ document.addEventListener('keydown', e => {
 });
 
 async function initBoard(id) {
-  Object.assign(board, {sid: id, undo: [], redo: [], drawing: null, erasing: null, scroll: null}, await loadBoard(id));
+  Object.assign(board, {sid: id, undo: [], redo: [], drawing: null, settling: null, erasing: null, scroll: null, pinch: null}, await loadBoard(id));
+  board.touches.clear();
   if (board.sid !== id || !$('#cv')) return;
   const cv = $('#cv'), live = $('#live'), paper = $('#paper'), panel = $('#board'), btn = $('#boardbtn');
   board.page = document.createElement('canvas');
@@ -826,8 +895,15 @@ async function initBoard(id) {
   board.vctx = cv.getContext('2d', lowLatency ? {alpha: false, desynchronized: true} : {alpha: false});
   board.lowLatency = !!board.vctx.getContextAttributes?.().desynchronized;
   $('#paperkind').value = board.paper;
+  $('#glide').value = board.glide;
+  $('#theme').value = board.theme;
+  const paintSwatches = () => panel.querySelectorAll('[data-swatch]').forEach(b => b.style.background = inkColor(b.dataset.swatch));
+  paintSwatches();
+  $('#theme').onchange = e => { board.theme = e.target.value; paintSwatches(); drawBoard(); saveBoardSoon(); };
+  $('#glide').onchange = e => { board.glide = e.target.value; try { localStorage.setItem('tutor-glide', board.glide); } catch {} };
   const show = on => {
     if (!on && document.activeElement?.classList.contains('boardtext')) document.activeElement.blur();
+    if (!on) settle();
     panel.hidden = !on;
     document.body.classList.toggle('board-open', on);
     if (on) { setZoom(board.zoom); drawBoard(); } else flushBoard();
@@ -870,17 +946,32 @@ async function initBoard(id) {
   $('#redo').onclick = () => undoRedo(board.redo, board.undo);
   $('#clear').onclick = () => {
     if (!board.shapes.length || !confirm('Clear the whiteboard? (Undo brings it back.)')) return;
-    pushUndo(); board.shapes = []; drawBoard(); saveBoardSoon();
+    settle(); pushUndo(); board.shapes = []; drawBoard(); saveBoardSoon();
   };
 
   const pinchState = () => {
     const [a, b] = [...board.touches.values()];
     return {d: Math.hypot(a.x - b.x, a.y - b.y), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2};
   };
+  const endDrawing = () => {   // abandon touch input; finish a pen stroke whose pointerup never came
+    const d = board.drawing;
+    board.drawing = null; board.predicted = [];
+    if (d?.by === 'pen' && d.type === 'ink' && d.points.length > 1) commitShape(finishInk(d));
+    else drawLive();
+  };
   live.onpointerdown = e => {
-    if (e.pointerType === 'pen') board.penSeen = true;
+    settle();
+    if (e.pointerType === 'pen') {
+      // the pen always wins. A palm that landed first may have started a scroll or a pinch: undo it.
+      board.penSeen = true;
+      if (board.scroll) { paper.scrollTop = board.scroll.top; board.scroll = null; }
+      board.pinch = null; board.touches.clear(); board.erasing = null;
+      if (board.drawing) endDrawing();
+    }
     if (e.pointerType === 'touch') {
       if (board.drawing?.by === 'pen') return;                         // palm while the pen writes
+      // once a pen is in use: big contacts, and touches right after the pen lifts, are palms
+      if (board.penSeen && (e.width > 40 || performance.now() - board.penUp < 300)) return;
       board.touches.set(e.pointerId, {x: e.clientX, y: e.clientY});
       if (board.touches.size === 2) {                                  // second finger: pinch, drop any finger ink
         if (board.drawing?.pid !== undefined && !board.penSeen) board.drawing = null;
@@ -914,6 +1005,7 @@ async function initBoard(id) {
       : {type: 'arrow', x1: x, y1: y, x2: x, y2: y, color: c, width: size / 2 + 1.5};
     board.drawing.pid = e.pointerId;
     board.drawing.by = e.pointerType;
+    if (board.drawing.type === 'ink') { board.drawing.cum = [0]; board.drawing.shown = 0; }
     drawLiveSoon();
   };
   live.onpointermove = e => {
@@ -932,18 +1024,19 @@ async function initBoard(id) {
     if (!d || d.pid !== e.pointerId) return;
     const pt = ev => d.pen === 'hl' ? [...boardPos(ev), 0.5] : inkPoint(ev);
     if (d.type === 'ink') {
-      for (const ev of events) {
-        const p = pt(ev), q = d.points.at(-1);
-        if (Math.hypot(p[0] - q[0], p[1] - q[1]) >= 0.8) d.points.push(p);
-      }
+      for (const ev of events) addInkPoint(d, pt(ev));
+      if (GLIDES[board.glide]) return drawLiveSoon();   // the glide animates at display rate
       board.predicted = (e.getPredictedEvents?.() || []).slice(0, 3).map(pt);
+      d.shown = d.cum.at(-1);
     } else {
       const [x, y] = boardPos(e);
       if (d.type === 'rect') { d.w = x - d.x; d.h = y - d.y; } else { d.x2 = x; d.y2 = y; }
     }
     drawLive();   // now, not next frame: Chromium already delivers pointermove once per frame
   };
-  live.onpointerup = live.onpointercancel = e => {
+  // lostpointercapture too: a pointerup that never arrives would otherwise leave the board stuck
+  live.onpointerup = live.onpointercancel = live.onlostpointercapture = e => {
+    if (e.pointerType === 'pen') board.penUp = performance.now();
     board.touches.delete(e.pointerId);
     if (board.pinch) { if (board.touches.size < 2) board.pinch = null; return; }
     if (board.scroll?.id === e.pointerId) { board.scroll = null; return; }
@@ -956,7 +1049,11 @@ async function initBoard(id) {
     if (!d || d.pid !== e.pointerId) return;
     board.drawing = null;
     board.predicted = [];
-    delete d.pid; delete d.by;
+    if (d.type === 'ink' && d.shown < d.cum.at(-1) && GLIDES[board.glide]) {   // let the ink catch up, then commit
+      board.settling = d;
+      return drawLiveSoon();
+    }
+    finishInk(d);
     if (d.type === 'rect') {
       if (d.w < 0) { d.x += d.w; d.w = -d.w; }
       if (d.h < 0) { d.y += d.h; d.h = -d.h; }

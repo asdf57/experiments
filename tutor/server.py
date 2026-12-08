@@ -223,7 +223,7 @@ def save_board(sess, body):
     """The learner's scratch pad: whiteboard.json (shapes, editable) + whiteboard.png (render).
     Never sent to Claude: images cost tokens on every later turn."""
     ws = Path(sess["workspace"])
-    data = {k: body[k] for k in ("paper", "height") if k in body} | {"shapes": body.get("shapes", [])}
+    data = {k: body[k] for k in ("paper", "theme", "height") if k in body} | {"shapes": body.get("shapes", [])}
     shapes = data.pop("shapes")   # one shape per line, so git diffs stay readable
     head = json.dumps(data)[1:-1]
     Path(ws, "whiteboard.json").write_text(
