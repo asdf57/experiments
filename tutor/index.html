@@ -355,7 +355,7 @@ async function open(id) {
           <button id="clear">Clear</button>
           <button id="boarddone" class="primary done" title="Close (Esc)">Done</button>
         </div>
-        <div id="paper"><div id="sheet"><canvas id="cv"></canvas><canvas id="live"></canvas></div></div>
+        <div id="paper"><div id="sheet"><canvas id="cv"></canvas><div id="live"></div></div></div>
         <div class="status" id="bstatus"></div>
       </section>
       <aside id="map"></aside></div>
@@ -498,12 +498,14 @@ import('/vendor/perfect-freehand.mjs').then(m => { getStroke = m.getStroke; draw
 const board = {sid: null, shapes: [], paper: 'lined', height: 2 * PAGE_H, undo: [], redo: [],
                tool: 'pen', color: BOARD_COLORS[0], size: 1, drawing: null, erasing: null,
                penSeen: false, scroll: null, saveTimer: null, frame: 0, bctx: null, lctx: null,
-               zoom: 1, k: 1, touches: new Map(), pinch: null, sharpenTimer: null};
+               zoom: 1, k: 1, touches: new Map(), pinch: null, sharpenTimer: null,
+               page: null, vctx: null, dirty: null, predicted: [], lowLatency: false};
 
 function strokeOptions(s) {
   const hl = s.pen === 'hl';
   // a real pen gets full pressure response; mouse/finger (simulated pressure) stays near the chosen size
-  return {size: s.size, thinning: hl ? 0 : s.sim ? 0.25 : 0.6, smoothing: 0.6, streamline: 0.45, simulatePressure: !!s.sim,
+  // streamline smooths by trailing the pointer, which reads as latency: keep it low for real pens
+  return {size: s.size, thinning: hl ? 0 : s.sim ? 0.25 : 0.6, smoothing: 0.6, streamline: s.sim ? 0.45 : 0.2, simulatePressure: !!s.sim,
           last: true, start: {taper: 0, cap: true}, end: {taper: hl ? 0 : s.size * 2.5, cap: true}};
 }
 function outlinePath(pts) {
@@ -582,24 +584,51 @@ function drawPaper(ctx) {
   ctx.restore();
 }
 
+// Rendering: finished shapes live on an offscreen "page" canvas. The one visible canvas is opaque
+// and low-latency (Chromium front-buffer rendering needs alpha: false; a transparent low-latency
+// overlay paints black on Android). Each frame copies back only the region the in-progress stroke
+// covered, then draws the stroke again on top.
 function drawBoard() {
-  const cv = $('#cv'), live = $('#live'), sheet = $('#sheet');
-  if (!cv || !board.bctx) return;
+  const cv = $('#cv'), sheet = $('#sheet');
+  if (!cv || !board.vctx) return;
   // canvas pixels per board unit: sharp at any zoom, capped so huge zooms don't exhaust memory
   const k = Math.min(3, Math.max(0.5, sheet.clientWidth / BOARD_W * (devicePixelRatio || 1)));
   const w = Math.round(BOARD_W * k), h = Math.round(board.height * k);
-  for (const c of [cv, live]) if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+  for (const c of [cv, board.page]) if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
   board.k = k;
-  for (const ctx of [board.bctx, board.lctx]) ctx.setTransform(k, 0, 0, k, 0, 0);
+  board.bctx.setTransform(k, 0, 0, k, 0, 0);
   drawPaper(board.bctx);
   board.shapes.forEach(s => drawShape(board.bctx, s));
+  board.dirty = null;
+  blit(null);
   drawLive();
+}
+function blit(r) {   // copy the page onto the screen: all of it, or board-unit rect [x0, y0, x1, y1]
+  const k = board.k, c = board.page, v = board.vctx;
+  let x = 0, y = 0, w = c.width, h = c.height;
+  if (r) {
+    x = Math.max(0, Math.floor(r[0] * k)); y = Math.max(0, Math.floor(r[1] * k));
+    w = Math.min(c.width, Math.ceil(r[2] * k)) - x; h = Math.min(c.height, Math.ceil(r[3] * k)) - y;
+    if (w <= 0 || h <= 0) return;
+  }
+  v.save();
+  v.setTransform(1, 0, 0, 1, 0, 0);
+  v.drawImage(c, x, y, w, h, x, y, w, h);
+  v.restore();
 }
 function drawLive() {
   board.frame = 0;
-  if (!board.lctx) return;
-  board.lctx.clearRect(0, 0, BOARD_W, board.height);
-  if (board.drawing) drawShape(board.lctx, board.drawing);
+  if (!board.vctx) return;
+  if (board.dirty) blit(board.dirty);
+  board.dirty = null;
+  const d = board.drawing;
+  if (!d) return;
+  // draw toward where the pen is about to be (pointer prediction): hides about a frame of lag
+  const s = d.type === 'ink' && board.predicted.length ? {...d, points: d.points.concat(board.predicted)} : d;
+  board.vctx.setTransform(board.k, 0, 0, board.k, 0, 0);
+  drawShape(board.vctx, s);
+  const b = bbox(s), pad = (s.size || s.width || 3) + 8;
+  board.dirty = [b[0] - pad, b[1] - pad, b[2] + pad, b[3] + pad];
 }
 function exportPng() {   // whiteboard.png is always 1600 wide, whatever the zoom
   const c = document.createElement('canvas');
@@ -674,7 +703,13 @@ function commitShape(s) {
   pushUndo();
   board.shapes.push(s);
   if (grow(s)) { setZoom(board.zoom); drawBoard(); }
-  else { drawShape(board.bctx, s); drawLive(); }
+  else {
+    drawShape(board.bctx, s);
+    const b = bbox(s), pad = (s.size || s.width || 3) + 8, d = board.dirty;
+    board.dirty = [Math.min(b[0] - pad, d?.[0] ?? Infinity), Math.min(b[1] - pad, d?.[1] ?? Infinity),
+                   Math.max(b[2] + pad, d?.[2] ?? -Infinity), Math.max(b[3] + pad, d?.[3] ?? -Infinity)];
+    drawLive();
+  }
   saveBoardSoon();
 }
 function undoRedo(from, to) {
@@ -784,9 +819,12 @@ async function initBoard(id) {
   Object.assign(board, {sid: id, undo: [], redo: [], drawing: null, erasing: null, scroll: null}, await loadBoard(id));
   if (board.sid !== id || !$('#cv')) return;
   const cv = $('#cv'), live = $('#live'), paper = $('#paper'), panel = $('#board'), btn = $('#boardbtn');
-  board.bctx = cv.getContext('2d');
-  // no {desynchronized: true}: on Android, low-latency canvases drop alpha and this overlay paints solid black
-  board.lctx = live.getContext('2d');
+  board.page = document.createElement('canvas');
+  board.bctx = board.page.getContext('2d');
+  let lowLatency = true;
+  try { lowLatency = localStorage.getItem('tutor-lowlatency') !== '0'; } catch {}   // escape hatch
+  board.vctx = cv.getContext('2d', lowLatency ? {alpha: false, desynchronized: true} : {alpha: false});
+  board.lowLatency = !!board.vctx.getContextAttributes?.().desynchronized;
   $('#paperkind').value = board.paper;
   const show = on => {
     if (!on && document.activeElement?.classList.contains('boardtext')) document.activeElement.blur();
@@ -798,7 +836,10 @@ async function initBoard(id) {
   show(false);
   btn.onclick = $('#boardfab').onclick = () => show(true);
   $('#boarddone').onclick = () => show(false);
-  boardStatus('Your scratch pad. Saves to the session workspace; not sent to the tutor.');
+  const prediction = typeof PointerEvent !== 'undefined' && 'getPredictedEvents' in PointerEvent.prototype;
+  boardStatus(`Your scratch pad. Saves to the session workspace; not sent to the tutor. ` +
+              `Ink: low-latency canvas ${board.lowLatency ? 'on' : 'off'}, pen prediction ${prediction ? 'on' : 'off'}` +
+              (!prediction && !isSecureContext ? ' (needs HTTPS)' : '') + '.');
   selectTool(board.tool);
 
   panel.querySelectorAll('[data-tool]').forEach(b => b.onclick = () => selectTool(b.dataset.tool));
@@ -889,16 +930,18 @@ async function initBoard(id) {
     if (board.erasing?.id === e.pointerId) { events.forEach(ev => eraseAt(...boardPos(ev))); return; }
     const d = board.drawing;
     if (!d || d.pid !== e.pointerId) return;
+    const pt = ev => d.pen === 'hl' ? [...boardPos(ev), 0.5] : inkPoint(ev);
     if (d.type === 'ink') {
       for (const ev of events) {
-        const p = d.pen === 'hl' ? [...boardPos(ev), 0.5] : inkPoint(ev), q = d.points.at(-1);
+        const p = pt(ev), q = d.points.at(-1);
         if (Math.hypot(p[0] - q[0], p[1] - q[1]) >= 0.8) d.points.push(p);
       }
+      board.predicted = (e.getPredictedEvents?.() || []).slice(0, 3).map(pt);
     } else {
       const [x, y] = boardPos(e);
       if (d.type === 'rect') { d.w = x - d.x; d.h = y - d.y; } else { d.x2 = x; d.y2 = y; }
     }
-    drawLiveSoon();
+    drawLive();   // now, not next frame: Chromium already delivers pointermove once per frame
   };
   live.onpointerup = live.onpointercancel = e => {
     board.touches.delete(e.pointerId);
@@ -912,6 +955,7 @@ async function initBoard(id) {
     const d = board.drawing;
     if (!d || d.pid !== e.pointerId) return;
     board.drawing = null;
+    board.predicted = [];
     delete d.pid; delete d.by;
     if (d.type === 'rect') {
       if (d.w < 0) { d.x += d.w; d.w = -d.w; }
