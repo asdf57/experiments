@@ -125,6 +125,26 @@
               box-shadow: 0 2px 10px rgb(0 0 0 / .18); display: inline-flex; align-items: center; gap: 6px; }
   #boardfab svg { width: 16px; height: 16px; }
   body.board-open #boardfab { display: none; }
+  #boardfab { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  #boardfab.dragging { transition: none; box-shadow: 0 8px 24px rgb(0 0 0 / .35); transform: scale(1.06); }
+  #boardfab.returning { transition: translate .18s ease-out; }
+  /* docked: the board takes the top of the screen, the app shrinks into the rest */
+  :root { --dock-h: 50vh; }
+  body.board-docked { padding-top: var(--dock-h); }
+  #board.docked { bottom: auto; height: var(--dock-h); padding-bottom: 0; border-bottom: 1px solid var(--line);
+                  box-shadow: 0 4px 14px rgb(0 0 0 / .2); }
+  #board.docked .status { display: none; }
+  #dockgrip { display: none; height: 16px; margin: 0 -12px; cursor: ns-resize; touch-action: none;
+              align-items: center; justify-content: center; flex: none; }
+  #dockgrip i { width: 44px; height: 4px; border-radius: 2px; background: var(--muted); opacity: .6; }
+  #board.docked #dockgrip { display: flex; }
+  #dockhint { position: fixed; top: 0; left: 0; right: 0; height: var(--dock-h); z-index: 39; pointer-events: none;
+              border: 2px dashed var(--accent); border-radius: 0 0 14px 14px; background: var(--accent-soft);
+              opacity: 0; transition: opacity .15s; display: flex; align-items: center; justify-content: center;
+              color: var(--accent); font-weight: 600; }
+  #dockhint.show { opacity: .45; }
+  #dockhint.armed { opacity: .9; }
+  @media (max-width: 640px) { body.board-docked #side { display: none; } }
   #board .tools { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
   #board .tools button, #board .tools select { padding: 4px 9px; font-size: 13px; }
   #board .tools select { font: inherit; font-size: 13px; color: var(--text); background: var(--panel);
@@ -330,6 +350,7 @@ async function open(id) {
       <button id="export" title="Write a session note and topic notes into ~/dev/experiments/vault">Export to vault</button></div>
     <button id="boardfab" class="primary" title="Open the whiteboard">
       <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.5 2.5l3 3L6 13H3v-3z"/></svg>Whiteboard</button>
+    <div id="dockhint">Drop to dock the whiteboard here</div>
     <div id="body"><div id="chat"></div>
       <section id="board" hidden>
         <div class="tools">
@@ -357,10 +378,12 @@ async function open(id) {
           <span class="sep"></span>
           <button id="undo" title="Undo (Ctrl+Z)">Undo</button><button id="redo" title="Redo (Ctrl+Shift+Z)">Redo</button>
           <button id="clear">Clear</button>
+          <button id="dockbtn" title="Dock to the top half / go full screen">Dock</button>
           <button id="boarddone" class="primary done" title="Close (Esc)">Done</button>
         </div>
         <div id="paper"><div id="sheet"><canvas id="cv"></canvas><div id="live"></div></div></div>
         <div class="status" id="bstatus"></div>
+        <div id="dockgrip" title="Drag to resize"><i></i></div>
       </section>
       <aside id="map"></aside></div>
     <form id="compose"><div class="inner">
@@ -905,16 +928,83 @@ async function initBoard(id) {
   paintSwatches();
   $('#theme').onchange = e => { board.theme = e.target.value; paintSwatches(); drawBoard(); saveBoardSoon(); };
   $('#glide').onchange = e => { board.glide = e.target.value; try { localStorage.setItem('tutor-glide', board.glide); } catch {} };
+  // show(false) closes; show(true) opens full screen; show('dock') opens docked at the top
   const show = on => {
     if (!on && document.activeElement?.classList.contains('boardtext')) document.activeElement.blur();
     if (!on) settle();
+    const docked = on === 'dock';
     panel.hidden = !on;
-    document.body.classList.toggle('board-open', on);
+    panel.classList.toggle('docked', docked);
+    document.body.classList.toggle('board-open', !!on);
+    document.body.classList.toggle('board-docked', docked);
+    $('#dockbtn').textContent = docked ? 'Full screen' : 'Dock';
+    if (docked) { const c = $('#chat'); c.scrollTop = c.scrollHeight; }   // keep the latest message in view
     if (on) { setZoom(board.zoom); drawBoard(); } else flushBoard();
   };
   board.show = show;
   show(false);
-  btn.onclick = $('#boardfab').onclick = () => show(true);
+  btn.onclick = () => show(true);
+  $('#dockbtn').onclick = () => show(panel.classList.contains('docked') ? true : 'dock');
+  let dockFrac = 0.5;
+  try { dockFrac = Math.min(0.8, Math.max(0.25, +localStorage.getItem('tutor-dock') || 0.5)); } catch {}
+  const setDock = f => {
+    dockFrac = Math.min(0.8, Math.max(0.25, f));
+    document.documentElement.style.setProperty('--dock-h', dockFrac * 100 + 'vh');
+  };
+  setDock(dockFrac);
+
+  // the floating button: tap opens full screen; hold (or drag) picks it up, drop it near the top to dock
+  const fab = $('#boardfab'), hint = $('#dockhint');
+  let fd = null;
+  const inDockZone = y => y < innerHeight * Math.max(0.35, dockFrac * 0.8);
+  const lift = () => {
+    if (!fd || fd.dragging) return;
+    fd.dragging = true;
+    fab.classList.add('dragging');
+    hint.classList.add('show');
+    navigator.vibrate?.(12);
+  };
+  fab.oncontextmenu = e => e.preventDefault();
+  fab.onclick = e => { if (e.detail === 0) show(true); };   // keyboard activation; pointer taps are handled below
+  fab.onpointerdown = e => {
+    if (e.button > 0) return;
+    try { fab.setPointerCapture(e.pointerId); } catch {}
+    fab.classList.remove('returning');
+    fd = {id: e.pointerId, x: e.clientX, y: e.clientY, dragging: false, timer: setTimeout(lift, 280)};
+  };
+  fab.onpointermove = e => {
+    if (fd?.id !== e.pointerId) return;
+    const dx = e.clientX - fd.x, dy = e.clientY - fd.y;
+    if (!fd.dragging && Math.hypot(dx, dy) > 10) lift();
+    if (!fd.dragging) return;
+    fab.style.translate = `${dx}px ${dy}px`;
+    hint.classList.toggle('armed', inDockZone(e.clientY));
+  };
+  fab.onpointerup = fab.onpointercancel = e => {
+    if (fd?.id !== e.pointerId) return;
+    clearTimeout(fd.timer);
+    const {dragging} = fd;
+    fd = null;
+    hint.classList.remove('show', 'armed');
+    fab.classList.remove('dragging');
+    if (!dragging) { if (e.type === 'pointerup') show(true); return; }
+    if (e.type === 'pointerup' && inDockZone(e.clientY)) { fab.style.translate = ''; show('dock'); return; }
+    fab.classList.add('returning');   // dropped elsewhere: glide back home
+    fab.style.translate = '';
+  };
+
+  // the grip under a docked board resizes the split
+  const grip = $('#dockgrip');
+  grip.onpointerdown = e => { try { grip.setPointerCapture(e.pointerId); } catch {} grip.dragging = true; };
+  grip.onpointermove = e => {
+    if (!grip.dragging) return;
+    setDock(e.clientY / innerHeight);
+    setZoom(board.zoom);
+  };
+  grip.onpointerup = grip.onpointercancel = () => {
+    grip.dragging = false;
+    try { localStorage.setItem('tutor-dock', dockFrac.toFixed(3)); } catch {}
+  };
   $('#boarddone').onclick = () => show(false);
   const prediction = typeof PointerEvent !== 'undefined' && 'getPredictedEvents' in PointerEvent.prototype;
   boardStatus(`Your scratch pad. Saves to the session workspace; not sent to the tutor. ` +
