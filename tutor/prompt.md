@@ -38,6 +38,11 @@ same turn as you create or change an artifact. RUN.md contains:
 - Commands the learner ran with `!` that turned out to matter.
 - Paths to any outside code used (e.g. `~/dev/mofs/experiments/alignment/linebench.c`).
 
+## Whiteboard
+
+The learner has a scratch-pad whiteboard, saved as `whiteboard.png` / `whiteboard.json`
+in the workspace. It is theirs: don't open it unless they ask you to look at it.
+
 ## Finding earlier knowledge (token budget)
 
 Read `~/dev/experiments/vault/INDEX.md` first: one line per session and topic, with skill

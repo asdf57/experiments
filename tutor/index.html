@@ -114,7 +114,24 @@
   dialog label { display: block; font-size: 13px; color: var(--muted); margin: 10px 0 4px; }
   dialog .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 
-  @media (max-width: 960px) { #map { display: none; } }
+  #board { flex: 1.15; min-width: 0; border-left: 1px solid var(--line); display: flex; flex-direction: column;
+           padding: 10px 12px; gap: 8px; overflow-y: auto; }
+  #board[hidden] { display: none; }
+  #body.with-board #map { display: none; }
+  #board .tools { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+  #board .tools button { padding: 4px 9px; font-size: 13px; }
+  #board .tools button.on { background: var(--accent); color: var(--bg); border-color: var(--accent); }
+  #board .sw { width: 22px; height: 22px; border-radius: 50%; padding: 0; border: 2px solid var(--line); }
+  #board .sw.on { outline: 2px solid var(--accent); outline-offset: 2px; }
+  #board .sep { width: 1px; align-self: stretch; background: var(--line); margin: 0 4px; }
+  #board .status { font-size: 12px; color: var(--muted); }
+  #cv { width: 100%; aspect-ratio: 16 / 10; height: auto; background: #fffdf8; border: 1px solid var(--line);
+        border-radius: 8px; touch-action: none; cursor: crosshair; }
+  img.snap { max-width: 320px; width: 100%; border: 1px solid var(--line); border-radius: 6px;
+             background: #fffdf8; display: block; margin-top: 6px; }
+  #head button.on { background: var(--accent); color: var(--bg); border-color: var(--accent); }
+
+  @media (max-width: 960px) { #map { display: none; } #body.with-board #chat { display: none; } }
   @media (max-width: 640px) {
     body { flex-direction: column; }
     #side { width: 100%; max-height: 34vh; border-right: 0; border-bottom: 1px solid var(--line); }
@@ -185,7 +202,9 @@ function md(src) {
     .replace(/`([^`]+)`/g, '<code>$1</code>')
     .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
     .replace(/(^|[^*\w])\*([^*\s][^*]*)\*/g, '$1<em>$2</em>')
-    .replace(/\[([^\]]+)\]\((https:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+    .replace(/\[([^\]]+)\]\((https:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
+    .replace(/!\[\[([^\]|]+\.png)\]\]/g, (_, p) =>
+      `<img class="snap" alt="whiteboard snapshot" src="/api/sessions/${current}/ws/${p.split('/').map(encodeURIComponent).join('/')}">`);
   const block = /^\u0000(\d+)\u0000$/;
   return src.split(/\n{2,}|(?=\u0000\d+\u0000)|(?<=\u0000\d+\u0000)/).map(chunk => {
     const t = chunk.trim();
@@ -286,8 +305,21 @@ async function open(id) {
   $('#main').innerHTML = `
     <div id="head"><div class="ttl"><h2>${esc(s.title)}</h2>
       <div class="sub mono" id="sub"></div></div>
+      <button id="boardbtn" title="Scratch-pad whiteboard, saved in the session workspace">Whiteboard</button>
       <button id="export" title="Write a session note and topic notes into ~/dev/experiments/vault">Export to vault</button></div>
-    <div id="body"><div id="chat"></div><aside id="map"></aside></div>
+    <div id="body"><div id="chat"></div>
+      <section id="board" hidden>
+        <div class="tools">
+          <button data-tool="pen" class="on">Pen</button><button data-tool="rect">Box</button>
+          <button data-tool="arrow">Arrow</button><button data-tool="text">Text</button>
+          <button data-tool="eraser">Erase</button><span class="sep"></span>
+          ${BOARD_COLORS.map((c, i) => `<button class="sw ${i ? '' : 'on'}" data-color="${c}" style="background:${c}" aria-label="color ${c}"></button>`).join('')}
+          <span class="sep"></span><button id="undo">Undo</button><button id="clear">Clear</button>
+        </div>
+        <canvas id="cv" width="1600" height="1000"></canvas>
+        <div class="status" id="bstatus"></div>
+      </section>
+      <aside id="map"></aside></div>
     <form id="compose"><div class="inner">
       <textarea id="input" rows="1" placeholder="Answer…  (!cmd runs a shell command)"></textarea>
       <button class="primary" id="send">Send</button></div>
@@ -302,6 +334,7 @@ async function open(id) {
   };
   $('#export').onclick = () => run('/api/sessions/' + id + '/export', {});
   $('#chat').onclick = onCodeButton;
+  initBoard(id);
   loadList();
 }
 
@@ -382,7 +415,7 @@ async function run(path, body, userText) {
   } catch (e) {
     if (current === id) live.insertAdjacentHTML('beforeend', renderMsg({role: 'error', content: String(e.message || e)}));
   } finally { clearInterval(timer); waitStart = null; }
-  if (current === id) paint(await api('/api/sessions/' + id));
+  if (current === id) { paint(await api('/api/sessions/' + id)); syncBoard(id); }
   loadList();
   loadUsage();
 }
@@ -411,6 +444,175 @@ function send() {
   if ($('#send').disabled) return;
   input.value = ''; input.oninput();
   run('/api/sessions/' + current + '/message', {text}, text);
+}
+
+// ---------- whiteboard: the learner's scratch pad, never sent to the tutor ----------
+// Shapes live in <workspace>/whiteboard.json and a render in whiteboard.png (committed with the rest).
+const BOARD_COLORS = ['#1f1d1a', '#2f5d50', '#9b2c2c', '#2b5b9b', '#a86a12'];
+const board = {sid: null, shapes: [], undo: [], tool: 'pen', color: BOARD_COLORS[0],
+               drawing: null, saveTimer: null};
+
+function drawShape(ctx, s) {
+  ctx.strokeStyle = ctx.fillStyle = s.color || '#1f1d1a';
+  ctx.lineWidth = s.width || 3;
+  ctx.lineCap = ctx.lineJoin = 'round';
+  if (s.type === 'path' && s.points?.length) {
+    ctx.beginPath();
+    ctx.moveTo(...s.points[0]);
+    s.points.forEach(p => ctx.lineTo(...p));
+    ctx.stroke();
+  } else if (s.type === 'rect') {
+    if (s.fill) { ctx.fillStyle = s.fill; ctx.fillRect(s.x, s.y, s.w, s.h); }
+    ctx.strokeRect(s.x, s.y, s.w, s.h);
+  } else if (s.type === 'arrow') {
+    const a = Math.atan2(s.y2 - s.y1, s.x2 - s.x1), h = 10 + 3 * (s.width || 3);
+    ctx.beginPath();
+    ctx.moveTo(s.x1, s.y1); ctx.lineTo(s.x2, s.y2);
+    ctx.moveTo(s.x2 - h * Math.cos(a - .45), s.y2 - h * Math.sin(a - .45));
+    ctx.lineTo(s.x2, s.y2);
+    ctx.lineTo(s.x2 - h * Math.cos(a + .45), s.y2 - h * Math.sin(a + .45));
+    ctx.stroke();
+  } else if (s.type === 'text') {
+    const size = s.size || 28;
+    ctx.font = `${size}px ui-sans-serif, system-ui, sans-serif`;
+    ctx.textBaseline = 'top';
+    String(s.text).split('\n').forEach((l, i) => ctx.fillText(l, s.x, s.y + i * size * 1.25));
+  }
+}
+function drawBoard() {
+  const cv = $('#cv');
+  if (!cv) return;
+  const ctx = cv.getContext('2d');
+  ctx.fillStyle = '#fffdf8';
+  ctx.fillRect(0, 0, cv.width, cv.height);
+  board.shapes.forEach(s => drawShape(ctx, s));
+  if (board.drawing) drawShape(ctx, board.drawing);
+}
+function bbox(s) {
+  if (s.type === 'path') {
+    const xs = s.points.map(p => p[0]), ys = s.points.map(p => p[1]);
+    return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+  }
+  if (s.type === 'rect') return [s.x, s.y, s.x + s.w, s.y + s.h];
+  if (s.type === 'arrow') return [Math.min(s.x1, s.x2), Math.min(s.y1, s.y2), Math.max(s.x1, s.x2), Math.max(s.y1, s.y2)];
+  const size = s.size || 28, lines = String(s.text).split('\n');
+  return [s.x, s.y, s.x + Math.max(...lines.map(l => l.length)) * size * .55, s.y + lines.length * size * 1.25];
+}
+function change(fn) {
+  board.undo.push(JSON.stringify(board.shapes));
+  fn();
+  drawBoard(); saveBoardSoon();
+}
+function boardStatus(text) {
+  const el = $('#bstatus');
+  if (el) el.textContent = text;
+}
+function saveBoardSoon() {
+  clearTimeout(board.saveTimer);
+  boardStatus('Saving…');
+  board.saveTimer = setTimeout(flushBoard, 500);
+}
+function flushBoard() {
+  clearTimeout(board.saveTimer);
+  if (!board.sid || !$('#cv')) return;
+  drawBoard();
+  api(`/api/sessions/${board.sid}/board`, {shapes: board.shapes, png: $('#cv').toDataURL('image/png')})
+    .then(() => boardStatus('Saved to whiteboard.png / whiteboard.json in the session workspace. Not sent to the tutor.'))
+    .catch(e => boardStatus('Save failed: ' + e.message));
+}
+async function loadBoard(id) {
+  const b = await api(`/api/sessions/${id}/board`).catch(() => ({shapes: []}));
+  return Array.isArray(b.shapes) ? b.shapes : [];
+}
+// If whiteboard.json was edited outside the page (by hand, or the tutor when asked), redraw
+// and re-render the PNG to match.
+async function syncBoard(id) {
+  if (board.sid !== id) return;
+  const shapes = await loadBoard(id);
+  if (JSON.stringify(shapes) === JSON.stringify(board.shapes)) return;
+  board.undo.push(JSON.stringify(board.shapes));
+  board.shapes = shapes;
+  flushBoard();
+}
+
+async function initBoard(id) {
+  Object.assign(board, {sid: id, shapes: await loadBoard(id), undo: [], drawing: null});
+  const cv = $('#cv'), panel = $('#board'), btn = $('#boardbtn');
+  const show = on => {
+    panel.hidden = !on;
+    $('#body').classList.toggle('with-board', on);
+    btn.classList.toggle('on', on);
+    try { localStorage.setItem('tutor-board-open', on ? '1' : ''); } catch {}
+    if (on) drawBoard();
+  };
+  let open = false;
+  try { open = !!localStorage.getItem('tutor-board-open'); } catch {}
+  show(open || false);
+  btn.onclick = () => show(panel.hidden);
+  boardStatus('Your scratch pad. Saves to the session workspace; not sent to the tutor.');
+
+  panel.querySelectorAll('[data-tool]').forEach(b => b.onclick = () => {
+    board.tool = b.dataset.tool;
+    panel.querySelectorAll('[data-tool]').forEach(x => x.classList.toggle('on', x === b));
+  });
+  panel.querySelectorAll('[data-color]').forEach(b => b.onclick = () => {
+    board.color = b.dataset.color;
+    panel.querySelectorAll('[data-color]').forEach(x => x.classList.toggle('on', x === b));
+  });
+  $('#undo').onclick = () => {
+    if (!board.undo.length) return;
+    board.shapes = JSON.parse(board.undo.pop());
+    drawBoard(); saveBoardSoon();
+  };
+  $('#clear').onclick = () => { if (board.shapes.length && confirm('Clear the whiteboard?')) change(() => { board.shapes = []; }); };
+
+  const pos = e => {
+    const r = cv.getBoundingClientRect();
+    return [Math.round((e.clientX - r.left) * cv.width / r.width), Math.round((e.clientY - r.top) * cv.height / r.height)];
+  };
+  cv.onpointerdown = e => {
+    const [x, y] = pos(e), c = board.color;
+    if (board.tool === 'text') {
+      const t = prompt('Text');
+      if (t) change(() => board.shapes.push({type: 'text', x, y, text: t, color: c, size: 28}));
+      return;
+    }
+    if (board.tool === 'eraser') {
+      const i = board.shapes.findLastIndex(s => {
+        const [x0, y0, x1, y1] = bbox(s);
+        return x >= x0 - 10 && x <= x1 + 10 && y >= y0 - 10 && y <= y1 + 10;
+      });
+      if (i >= 0) change(() => board.shapes.splice(i, 1));
+      return;
+    }
+    cv.setPointerCapture(e.pointerId);
+    board.drawing = board.tool === 'pen' ? {type: 'path', points: [[x, y]], color: c, width: 3}
+      : board.tool === 'rect' ? {type: 'rect', x, y, w: 0, h: 0, color: c}
+      : {type: 'arrow', x1: x, y1: y, x2: x, y2: y, color: c, width: 3};
+  };
+  cv.onpointermove = e => {
+    const d = board.drawing;
+    if (!d) return;
+    const [x, y] = pos(e);
+    if (d.type === 'path') {
+      const [px, py] = d.points.at(-1);
+      if (Math.hypot(x - px, y - py) > 2) d.points.push([x, y]);
+    } else if (d.type === 'rect') { d.w = x - d.x; d.h = y - d.y; }
+    else { d.x2 = x; d.y2 = y; }
+    drawBoard();
+  };
+  cv.onpointerup = cv.onpointercancel = () => {
+    const d = board.drawing;
+    board.drawing = null;
+    if (!d) return;
+    if (d.type === 'rect') {
+      if (d.w < 0) { d.x += d.w; d.w = -d.w; }
+      if (d.h < 0) { d.y += d.h; d.h = -d.h; }
+      if (d.w < 4 && d.h < 4) return drawBoard();
+    }
+    if (d.type === 'arrow' && Math.hypot(d.x2 - d.x1, d.y2 - d.y1) < 6) return drawBoard();
+    change(() => board.shapes.push(d));
+  };
 }
 
 function onCodeButton(e) {

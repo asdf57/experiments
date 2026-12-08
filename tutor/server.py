@@ -9,7 +9,9 @@
   python3 server.py index                    rebuild vault/INDEX.md
 """
 import argparse
+import base64
 import json
+import mimetypes
 import os
 import re
 import sqlite3
@@ -20,6 +22,7 @@ import uuid
 from datetime import date
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import unquote
 
 APP = Path(__file__).resolve().parent
 ROOT = APP.parent                      # ~/dev/experiments: default cwd for Claude
@@ -216,6 +219,16 @@ def turn(sid, role, prompt, shown, emit):
     record(sid, "export" if role == "export" else "turn")
 
 
+def save_board(sess, body):
+    """The learner's scratch pad: whiteboard.json (shapes, editable) + whiteboard.png (render).
+    Never sent to Claude: images cost tokens on every later turn."""
+    ws = Path(sess["workspace"])
+    Path(ws, "whiteboard.json").write_text(json.dumps({"shapes": body.get("shapes", [])}, indent=1))
+    png = body.get("png") or ""
+    if png.startswith("data:image/png;base64,"):
+        Path(ws, "whiteboard.png").write_bytes(base64.b64decode(png.split(",", 1)[1]))
+
+
 def with_shell_context(conn, sid, text):
     """Prefix the commands the learner ran since Claude last spoke, so the tutor sees them."""
     last = conn.execute("SELECT COALESCE(MAX(id), 0) FROM messages WHERE session_id=? "
@@ -380,8 +393,10 @@ def export_prompt(title, workspace):
    topics first instead of searching. Merge into an existing
    note instead of duplicating, and keep what is already there.
 
-3. Link the full conversation with [[Workspaces/{Path(workspace).name}/TRANSCRIPT|transcript]].
-4. Make sure `{workspace}/RUN.md` is complete and up to date (see "Session workspace"),
+3. If `{workspace}/whiteboard.png` exists, embed it in the session note with
+   ![[Workspaces/{Path(workspace).name}/whiteboard.png]]. Do not open the image.
+4. Link the full conversation with [[Workspaces/{Path(workspace).name}/TRANSCRIPT|transcript]].
+5. Make sure `{workspace}/RUN.md` is complete and up to date (see "Session workspace"),
    and that it links back to [[{Path(note).stem}]].
 
 Reply with only the list of files you wrote. Do not include a state block."""
@@ -477,6 +492,19 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["api", "sessions"]:
             rows = conn.execute("SELECT id, title, state, updated FROM sessions ORDER BY updated DESC")
             return self.send(200, [dict(r) | {"busy": r["id"] in busy} for r in rows])
+        if len(parts) >= 5 and parts[:2] == ["api", "sessions"] and parts[3] == "ws":
+            sess = conn.execute("SELECT workspace FROM sessions WHERE id=?", (int(parts[2]),)).fetchone()
+            if sess and sess["workspace"]:
+                ws = Path(sess["workspace"]).resolve()
+                f = ws.joinpath(*[unquote(p) for p in parts[4:]]).resolve()
+                if f.is_relative_to(ws) and f.is_file():
+                    ctype = mimetypes.guess_type(f.name)[0] or "application/octet-stream"
+                    return self.send(200, f.read_bytes(), ctype)
+            return self.send(404, {"error": "not found"})
+        if len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "board":
+            sess = conn.execute("SELECT workspace FROM sessions WHERE id=?", (int(parts[2]),)).fetchone()
+            f = Path(sess["workspace"] or "/nonexistent", "whiteboard.json") if sess else None
+            return self.send(200, json.loads(f.read_text()) if f and f.exists() else {"shapes": []})
         if len(parts) == 3 and parts[:2] == ["api", "sessions"]:
             sid = int(parts[2])
             sess = conn.execute("SELECT * FROM sessions WHERE id=?", (sid,)).fetchone()
@@ -534,11 +562,15 @@ class Handler(BaseHTTPRequestHandler):
             if not sess:
                 return self.send(404, {"error": "no such session"})
             if parts[3] == "message":
-                text = (self.body().get("text") or "").strip()
+                body = self.body()
+                text = (body.get("text") or "").strip()
                 if not text:
                     return self.send(400, {"error": "empty message"})
                 prompt = with_shell_context(conn, sid, text)
                 return self.stream(sid, lambda emit: turn(sid, "assistant", prompt, text, emit))
+            if parts[3] == "board":
+                save_board(sess, self.body())
+                return self.send(200, {"ok": True})
             if parts[3] == "export":
                 (VAULT / "Sessions").mkdir(parents=True, exist_ok=True)
                 (VAULT / "Topics").mkdir(parents=True, exist_ok=True)
