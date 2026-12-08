@@ -489,3 +489,15 @@ Right. Bytes 56–59 are in the first line and 60–63 are in the second, so the
 
 - `/home/archusr/dev/experiments/vault/Sessions/2026-12-07 Data alignment & linebench.md`
 - `/home/archusr/dev/experiments/sessions/2026-12-06-data-alignment-linebench/RUN.md`
+
+**You** · 2026-12-08 13:17:19
+
+L must me greater than or equal to S, right? In the case of each of those, since they're all divisible by 2 we can neatly pack in a certain number of values all aligned into memory. In the case of a byte, 8 of them in a 64 byte chunk. Etc
+
+**Tutor** · 2026-12-08 13:17:29
+
+Check that rule against the case you just worked out yourself. With 60-byte lines, a `uint64_t` at 56 covered 56–63 and split, and 60 ≥ 8.
+
+There's also a slip in the packing example. A byte is 1 byte, so 64 of them fit in a 64-byte chunk. Eight per chunk is right for a `uint64_t`, which is 8 bytes, so I'll assume that's what you meant. Your instinct about "neatly packing" a whole number of values into the line is the right one.
+
+**Question:** Your "L ≥ S" rule says 60-byte lines are fine for 8-byte values, but we saw one split. Using the "pack a whole number of values" idea you just described, what's wrong with 60 and 8, and what's the correct condition on L and S?
