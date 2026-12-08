@@ -35,12 +35,14 @@ make Claude Code run commands as you. Over Tailscale, use `TUTOR_HOST=<tailscale
 
 The sidebar shows plan usage (5-hour and 7-day windows) from the last Claude call.
 **Whiteboard** (floating button, always visible; opens full screen, Esc or Done closes): your
-scratch pad. Pressure-sensitive ink with smoothing and tapering (vendored
+scratch pad. Dark paper with white ink by default (Dark/Light switch; colours adapt). Pressure-sensitive ink with smoothing and tapering (vendored
 [perfect-freehand](https://github.com/steveruizok/perfect-freehand), MIT), highlighter, stroke
 eraser, text, box, arrow, lined/grid/dot paper that grows as you write, zoom (pinch,
 Ctrl+scroll, Ctrl+= / Ctrl+- / Ctrl+0, or the − % + buttons), undo/redo
 (Ctrl+Z / Ctrl+Shift+Z), keys P H E T B A for tools. With a pen, fingers scroll and palms
-don't ink. Low-latency ink: one opaque desynchronized canvas plus pen prediction; the status
+don't ink; the pen always wins over a palm that landed first. **Ink feel**: *glide* (default) lets
+the ink trail the pen along its exact path and settle into it, *silky* trails more, *instant* draws
+at the pen with prediction. Low-latency ink: one opaque desynchronized canvas plus pen prediction; the status
 line under the board says what your browser actually enabled (`localStorage['tutor-lowlatency'] = '0'`
 turns the low-latency canvas off if a device misbehaves). Autosaved as `whiteboard.png` / `.json` in the workspace and committed with it.
 Never sent to the tutor (images cost tokens every turn).
