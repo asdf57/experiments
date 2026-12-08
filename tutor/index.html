@@ -497,7 +497,7 @@ import('/vendor/perfect-freehand.mjs').then(m => { getStroke = m.getStroke; draw
 
 const board = {sid: null, shapes: [], paper: 'lined', height: 2 * PAGE_H, undo: [], redo: [],
                tool: 'pen', color: BOARD_COLORS[0], size: 1, drawing: null, erasing: null,
-               penSeen: false, scroll: null, saveTimer: null, frame: 0, bctx: null, lctx: null,
+               penSeen: false, scroll: null, saveTimer: null, frame: 0, bctx: null,
                zoom: 1, k: 1, touches: new Map(), pinch: null, sharpenTimer: null,
                page: null, vctx: null, dirty: null, predicted: [], lowLatency: false};
 
@@ -560,7 +560,7 @@ function drawShape(ctx, s) {
 function drawPaper(ctx) {
   const h = board.height;
   ctx.fillStyle = '#fffdf8';
-  ctx.fillRect(0, 0, BOARD_W, h);
+  ctx.fillRect(0, 0, BOARD_W + 2, h + 2);   // overshoot: h * k is often fractional, leaving a half-covered last pixel row
   ctx.save();
   if (board.paper === 'lined') {
     ctx.strokeStyle = '#d6e2ee'; ctx.lineWidth = 1.5;

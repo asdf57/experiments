@@ -40,7 +40,9 @@ scratch pad. Pressure-sensitive ink with smoothing and tapering (vendored
 eraser, text, box, arrow, lined/grid/dot paper that grows as you write, zoom (pinch,
 Ctrl+scroll, Ctrl+= / Ctrl+- / Ctrl+0, or the − % + buttons), undo/redo
 (Ctrl+Z / Ctrl+Shift+Z), keys P H E T B A for tools. With a pen, fingers scroll and palms
-don't ink. Autosaved as `whiteboard.png` / `.json` in the workspace and committed with it.
+don't ink. Low-latency ink: one opaque desynchronized canvas plus pen prediction; the status
+line under the board says what your browser actually enabled (`localStorage['tutor-lowlatency'] = '0'`
+turns the low-latency canvas off if a device misbehaves). Autosaved as `whiteboard.png` / `.json` in the workspace and committed with it.
 Never sent to the tutor (images cost tokens every turn).
 In a session, `!cmd` (or **Run** on a shell code block) runs a command in the workspace;
 the output goes to the tutor with your next message.
