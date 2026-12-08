@@ -10,7 +10,8 @@ Working toward understanding why reading a `uint16_t` from an odd address (e.g.
 an unaligned load costs when it crosses a cache line.
 Session note: [[2026-12-07 Data alignment & linebench]]. Transcript: [[TRANSCRIPT]].
 
-Nothing has been created in this workspace yet. The only code so far is outside it:
+The workspace contains only the session whiteboard (`whiteboard.png`, with its data in
+`whiteboard.json`), which is embedded in the session note. All code so far is outside the workspace:
 
 - `~/dev/mofs/experiments/alignment/linebench.c` is the benchmark under study.
 - `~/dev/mofs/experiments/alignment/alignment.c` is a sibling experiment (not discussed yet).
@@ -39,3 +40,16 @@ objdump -d --no-show-raw-insn build/linebench | grep -A25 '<chase>:'
 Observed so far: it builds cleanly at `-O2` apart from a harmless `sink set but not used`
 warning. We have not run it during the session yet. The prediction exercise (which rows get
 slower, and why) is still to come.
+
+## Whiteboard
+
+`whiteboard.png` is the session's whiteboard sketch, rendered from `whiteboard.json`. It is
+embedded in [[2026-12-07 Data alignment & linebench]].
+
+## Thought experiment so far (no code)
+
+- 2-byte values at even offsets tile a 64-byte line exactly (0–1 … 62–63), so they never split.
+- An 8-byte value at offset 56 covers 56–63, which is the end of the line.
+- With hypothetical 60-byte lines, the same 8-aligned value at 56 would cross into the next
+  line at 60. That shows alignment only prevents splits when the line size is a multiple of
+  the value size.

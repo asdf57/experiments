@@ -422,3 +422,70 @@ Right. Bytes 56–59 are in the first line and 60–63 are in the second, so the
 - `/home/archusr/dev/experiments/vault/Sessions/2026-12-07 Data alignment & linebench.md`
 - `/home/archusr/dev/experiments/vault/Topics/Data alignment.md`
 - `/home/archusr/dev/experiments/vault/Topics/Cache line split.md`
+
+> [!example]- Tutor ran Bash: `{"command": "ls -la /home/archusr/dev/experiments/sessions/2026-12-06-data-alignment-linebench/"}`
+> ```
+> total 80
+> drwxr-xr-x 3 archusr archusr  4096 Dec  7 19:18 .
+> drwxr-xr-x 4 archusr archusr  4096 Dec  6 22:34 ..
+> -rw-r--r-- 1 archusr archusr  1582 Dec  7 07:53 RUN.md
+> -rw-r--r-- 1 archusr archusr 24016 Dec  7 08:14 TRANSCRIPT.md
+> drwxr-xr-x 2 archusr archusr  4096 Dec  7 07:53 build
+> -rw-r--r-- 1 archusr archusr    17 Dec  7 19:19 whiteboard.json
+> -rw-r--r-- 1 archusr archusr 34917 Dec  7 19:19 whiteboard.png
+> ```
+
+> [!example]- Tutor ran Bash: `{"command": "cd /home/archusr/dev/experiments/sessions/2026-12-06-data-alignment-linebench; cat RUN.md"}`
+> ```
+> ---
+> session: "Data alignment & linebench"
+> tags: [workspace]
+> ---
+> 
+> # Workspace: Data alignment & linebench
+> 
+> Working toward understanding why reading a `uint16_t` from an odd address (e.g.
+> `*(uint16_t*)(buf + 5)`) needs care, using `linebench.c` as the experiment that measures what
+> an unaligned load costs when it crosses a cache line.
+> Session note: [[2026-12-07 Data alignment & linebench]]. Transcript: [[TRANSCRIPT]].
+> 
+> Nothing has been created in this workspace yet. The only code so far is outside it:
+> 
+> - `~/dev/mofs/experiments/alignment/linebench.c` is the benchmark under study.
+> - `~/dev/mofs/experiments/alignment/alignment.c` is a sibling experiment (not discussed yet).
+> 
+> ## linebench (outside code)
+> 
+> It times a dependent chain of 8-byte loads (`memcpy` into a `uint64_t`) at offsets
+> 0, 1, 4, 8, 16, 32 and `line_size-12 .. line_size-1` inside each of 256 cache lines. Offsets
+> where `off + 8 > line_size` are flagged `<- crosses line`. It prints the best-of-7 ns/load for
+> each offset.
+> 
+> Build and run from this directory (the binary goes in `build/`, which git ignores):
+> 
+> ʼʼʼsh
+> mkdir -p build
+> gcc -O2 -Wall -o build/linebench ~/dev/mofs/experiments/alignment/linebench.c
+> ./build/linebench
+> ʼʼʼ
+> 
+> Inspect the hot loop to check that the compiler kept one 8-byte load per iteration:
+> 
+> ʼʼʼsh
+> objdump -d --no-show-raw-insn build/linebench | grep -A25 '<chase>:'
+> ʼʼʼ
+> 
+> Observed so far: it builds cleanly at `-O2` apart from a harmless `sink set but not used`
+> warning. We have not run it during the session yet. The prediction exercise (which rows get
+> slower, and why) is still to come.
+> ```
+
+> [!example]- Tutor ran Bash: `{"command": "cd /home/archusr/dev/experiments && python3 - <<'EOF'\np=\"vault/Sessions/2026-12-07 Data alignment & linebench.md\"\ns=open(p).read()\no`
+> ```
+> (Bash completed with no output)
+> ```
+
+**Export** · 2026-12-08 00:20:07
+
+- `/home/archusr/dev/experiments/vault/Sessions/2026-12-07 Data alignment & linebench.md`
+- `/home/archusr/dev/experiments/sessions/2026-12-06-data-alignment-linebench/RUN.md`

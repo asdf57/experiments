@@ -114,24 +114,41 @@
   dialog label { display: block; font-size: 13px; color: var(--muted); margin: 10px 0 4px; }
   dialog .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 
-  #board { flex: 1.15; min-width: 0; border-left: 1px solid var(--line); display: flex; flex-direction: column;
-           padding: 10px 12px; gap: 8px; overflow-y: auto; }
+  /* the whiteboard opens full screen over everything */
+  #board { position: fixed; inset: 0; z-index: 50; background: var(--bg); display: flex; flex-direction: column;
+           padding: 8px 12px 6px; gap: 6px; }
   #board[hidden] { display: none; }
-  #body.with-board #map { display: none; }
+  #board .done { margin-left: auto; }
+  #boardfab { position: fixed; right: 18px; bottom: 18px; z-index: 40; border-radius: 999px; padding: 10px 16px;
+              box-shadow: 0 2px 10px rgb(0 0 0 / .18); display: inline-flex; align-items: center; gap: 6px; }
+  #boardfab svg { width: 16px; height: 16px; }
+  body.board-open #boardfab { display: none; }
   #board .tools { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
-  #board .tools button { padding: 4px 9px; font-size: 13px; }
+  #board .tools button, #board .tools select { padding: 4px 9px; font-size: 13px; }
+  #board .tools select { font: inherit; font-size: 13px; color: var(--text); background: var(--panel);
+                         border: 1px solid var(--line); border-radius: 6px; }
   #board .tools button.on { background: var(--accent); color: var(--bg); border-color: var(--accent); }
   #board .sw { width: 22px; height: 22px; border-radius: 50%; padding: 0; border: 2px solid var(--line); }
   #board .sw.on { outline: 2px solid var(--accent); outline-offset: 2px; }
-  #board .sep { width: 1px; align-self: stretch; background: var(--line); margin: 0 4px; }
+  #board .sz { width: 30px; display: inline-flex; align-items: center; justify-content: center; }
+  #board .sz i { display: block; border-radius: 50%; background: currentColor; }
+  #board .sep { width: 1px; align-self: stretch; background: var(--line); margin: 0 3px; }
   #board .status { font-size: 12px; color: var(--muted); }
-  #cv { width: 100%; aspect-ratio: 16 / 10; height: auto; background: #fffdf8; border: 1px solid var(--line);
-        border-radius: 8px; touch-action: none; cursor: crosshair; }
+  #paper { flex: 1; min-height: 0; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px;
+           background: #fffdf8; overscroll-behavior: contain; }
+  #sheet { position: relative; max-width: 1400px; margin: 0 auto; }
+  #sheet canvas { display: block; width: 100%; height: auto; }
+  #live { position: absolute; inset: 0; touch-action: none; cursor: crosshair; }
+  #live.erasing { cursor: cell; }
+  #live.typing { cursor: text; }
+  .boardtext { position: absolute; min-width: 120px; border: 1px dashed #2f5d50; background: transparent;
+               color: #1f1d1a; padding: 0; margin: 0; resize: none; outline: none; overflow: hidden;
+               font-family: ui-sans-serif, system-ui, sans-serif; line-height: 1.25; }
   img.snap { max-width: 320px; width: 100%; border: 1px solid var(--line); border-radius: 6px;
              background: #fffdf8; display: block; margin-top: 6px; }
   #head button.on { background: var(--accent); color: var(--bg); border-color: var(--accent); }
 
-  @media (max-width: 960px) { #map { display: none; } #body.with-board #chat { display: none; } }
+  @media (max-width: 960px) { #map { display: none; } }
   @media (max-width: 640px) {
     body { flex-direction: column; }
     #side { width: 100%; max-height: 34vh; border-right: 0; border-bottom: 1px solid var(--line); }
@@ -307,16 +324,31 @@ async function open(id) {
       <div class="sub mono" id="sub"></div></div>
       <button id="boardbtn" title="Scratch-pad whiteboard, saved in the session workspace">Whiteboard</button>
       <button id="export" title="Write a session note and topic notes into ~/dev/experiments/vault">Export to vault</button></div>
+    <button id="boardfab" class="primary" title="Open the whiteboard">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.5 2.5l3 3L6 13H3v-3z"/></svg>Whiteboard</button>
     <div id="body"><div id="chat"></div>
       <section id="board" hidden>
         <div class="tools">
-          <button data-tool="pen" class="on">Pen</button><button data-tool="rect">Box</button>
-          <button data-tool="arrow">Arrow</button><button data-tool="text">Text</button>
-          <button data-tool="eraser">Erase</button><span class="sep"></span>
+          <button data-tool="pen" class="on" title="Pen (P)">Pen</button>
+          <button data-tool="hl" title="Highlighter (H)">Highlighter</button>
+          <button data-tool="eraser" title="Eraser: drag across strokes (E)">Eraser</button>
+          <button data-tool="text" title="Text: click to type (T)">Text</button>
+          <button data-tool="rect" title="Box (B)">Box</button>
+          <button data-tool="arrow" title="Arrow (A)">Arrow</button>
+          <span class="sep"></span>
           ${BOARD_COLORS.map((c, i) => `<button class="sw ${i ? '' : 'on'}" data-color="${c}" style="background:${c}" aria-label="color ${c}"></button>`).join('')}
-          <span class="sep"></span><button id="undo">Undo</button><button id="clear">Clear</button>
+          <span class="sep"></span>
+          ${BOARD_SIZES.map((s, i) => `<button class="sz ${i === 1 ? 'on' : ''}" data-size="${i}" title="${['Fine', 'Medium', 'Bold'][i]}"><i style="width:${4 + i * 4}px;height:${4 + i * 4}px"></i></button>`).join('')}
+          <span class="sep"></span>
+          <select id="paperkind" title="Paper">
+            <option value="lined">Lined</option><option value="grid">Grid</option>
+            <option value="dots">Dots</option><option value="plain">Plain</option>
+          </select>
+          <button id="undo" title="Undo (Ctrl+Z)">Undo</button><button id="redo" title="Redo (Ctrl+Shift+Z)">Redo</button>
+          <button id="clear">Clear</button>
+          <button id="boarddone" class="primary done" title="Close (Esc)">Done</button>
         </div>
-        <canvas id="cv" width="1600" height="1000"></canvas>
+        <div id="paper"><div id="sheet"><canvas id="cv"></canvas><canvas id="live"></canvas></div></div>
         <div class="status" id="bstatus"></div>
       </section>
       <aside id="map"></aside></div>
@@ -447,20 +479,53 @@ function send() {
 }
 
 // ---------- whiteboard: the learner's scratch pad, never sent to the tutor ----------
-// Shapes live in <workspace>/whiteboard.json and a render in whiteboard.png (committed with the rest).
-const BOARD_COLORS = ['#1f1d1a', '#2f5d50', '#9b2c2c', '#2b5b9b', '#a86a12'];
-const board = {sid: null, shapes: [], undo: [], tool: 'pen', color: BOARD_COLORS[0],
-               drawing: null, saveTimer: null};
+// Saved as <workspace>/whiteboard.json (shapes) + whiteboard.png (render), committed with the rest.
+// Ink goes through perfect-freehand: pressure-sensitive, smoothed strokes with tapered ends.
+const BOARD_COLORS = ['#1f1d1a', '#2b5b9b', '#9b2c2c', '#2f5d50', '#a86a12'];
+const BOARD_SIZES = [3, 6, 11];          // pen diameters, in board units
+const BOARD_W = 1600, PAGE_H = 1000;
+let getStroke = null;
+import('/vendor/perfect-freehand.mjs').then(m => { getStroke = m.getStroke; drawBoard(); })
+  .catch(e => console.error('perfect-freehand failed to load; using plain strokes', e));
+
+const board = {sid: null, shapes: [], paper: 'lined', height: 2 * PAGE_H, undo: [], redo: [],
+               tool: 'pen', color: BOARD_COLORS[0], size: 1, drawing: null, erasing: null,
+               penSeen: false, scroll: null, saveTimer: null, frame: 0, bctx: null, lctx: null};
+
+function strokeOptions(s) {
+  const hl = s.pen === 'hl';
+  return {size: s.size, thinning: hl ? 0 : 0.6, smoothing: 0.6, streamline: 0.45, simulatePressure: !!s.sim,
+          last: true, start: {taper: 0, cap: true}, end: {taper: hl ? 0 : s.size * 2.5, cap: true}};
+}
+function outlinePath(pts) {
+  // the outline polygon, smoothed with quadratic curves through edge midpoints
+  const p = new Path2D();
+  if (pts.length < 3) return p;
+  p.moveTo((pts[0][0] + pts[1][0]) / 2, (pts[0][1] + pts[1][1]) / 2);
+  for (let i = 1; i <= pts.length; i++) {
+    const [x0, y0] = pts[i % pts.length], [x1, y1] = pts[(i + 1) % pts.length];
+    p.quadraticCurveTo(x0, y0, (x0 + x1) / 2, (y0 + y1) / 2);
+  }
+  p.closePath();
+  return p;
+}
 
 function drawShape(ctx, s) {
+  ctx.save();
   ctx.strokeStyle = ctx.fillStyle = s.color || '#1f1d1a';
   ctx.lineWidth = s.width || 3;
   ctx.lineCap = ctx.lineJoin = 'round';
-  if (s.type === 'path' && s.points?.length) {
-    ctx.beginPath();
-    ctx.moveTo(...s.points[0]);
-    s.points.forEach(p => ctx.lineTo(...p));
-    ctx.stroke();
+  if (s.type === 'ink' && s.points?.length) {
+    if (s.pen === 'hl') { ctx.globalAlpha = 0.35; ctx.globalCompositeOperation = 'multiply'; }
+    if (getStroke) ctx.fill(outlinePath(getStroke(s.points, strokeOptions(s))));
+    else {
+      ctx.lineWidth = s.size;
+      ctx.beginPath(); ctx.moveTo(s.points[0][0], s.points[0][1]);
+      s.points.forEach(p => ctx.lineTo(p[0], p[1])); ctx.stroke();
+    }
+  } else if (s.type === 'path' && s.points?.length) {       // older boards
+    ctx.beginPath(); ctx.moveTo(...s.points[0]);
+    s.points.forEach(p => ctx.lineTo(...p)); ctx.stroke();
   } else if (s.type === 'rect') {
     if (s.fill) { ctx.fillStyle = s.fill; ctx.fillRect(s.x, s.y, s.w, s.h); }
     ctx.strokeRect(s.x, s.y, s.w, s.h);
@@ -478,18 +543,57 @@ function drawShape(ctx, s) {
     ctx.textBaseline = 'top';
     String(s.text).split('\n').forEach((l, i) => ctx.fillText(l, s.x, s.y + i * size * 1.25));
   }
+  ctx.restore();
 }
-function drawBoard() {
-  const cv = $('#cv');
-  if (!cv) return;
-  const ctx = cv.getContext('2d');
+
+function drawPaper(ctx) {
+  const h = board.height;
   ctx.fillStyle = '#fffdf8';
-  ctx.fillRect(0, 0, cv.width, cv.height);
-  board.shapes.forEach(s => drawShape(ctx, s));
-  if (board.drawing) drawShape(ctx, board.drawing);
+  ctx.fillRect(0, 0, BOARD_W, h);
+  ctx.save();
+  if (board.paper === 'lined') {
+    ctx.strokeStyle = '#d6e2ee'; ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    for (let y = 120; y < h; y += 48) { ctx.moveTo(0, y); ctx.lineTo(BOARD_W, y); }
+    ctx.stroke();
+    ctx.strokeStyle = '#efcdc8';
+    ctx.beginPath(); ctx.moveTo(110, 0); ctx.lineTo(110, h); ctx.stroke();
+  } else if (board.paper === 'grid') {
+    ctx.strokeStyle = '#e9e4d9'; ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let x = 40; x < BOARD_W; x += 40) { ctx.moveTo(x, 0); ctx.lineTo(x, h); }
+    for (let y = 40; y < h; y += 40) { ctx.moveTo(0, y); ctx.lineTo(BOARD_W, y); }
+    ctx.stroke();
+  } else if (board.paper === 'dots') {
+    ctx.fillStyle = '#d3ccbf';
+    for (let y = 40; y < h; y += 40) for (let x = 40; x < BOARD_W; x += 40) {
+      ctx.beginPath(); ctx.arc(x, y, 2, 0, 7); ctx.fill();
+    }
+  }
+  ctx.restore();
 }
+
+function drawBoard() {
+  const cv = $('#cv'), live = $('#live');
+  if (!cv || !board.bctx) return;
+  for (const c of [cv, live]) if (c.width !== BOARD_W || c.height !== board.height) {
+    c.width = BOARD_W; c.height = board.height;
+  }
+  drawPaper(board.bctx);
+  board.shapes.forEach(s => drawShape(board.bctx, s));
+  drawLive();
+}
+function drawLive() {
+  board.frame = 0;
+  if (!board.lctx) return;
+  board.lctx.clearRect(0, 0, BOARD_W, board.height);
+  if (board.drawing) drawShape(board.lctx, board.drawing);
+}
+function drawLiveSoon() { if (!board.frame) board.frame = requestAnimationFrame(drawLive); }
+
+// ---- geometry for erasing and growing the paper
 function bbox(s) {
-  if (s.type === 'path') {
+  if (s.type === 'ink' || s.type === 'path') {
     const xs = s.points.map(p => p[0]), ys = s.points.map(p => p[1]);
     return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
   }
@@ -498,9 +602,48 @@ function bbox(s) {
   const size = s.size || 28, lines = String(s.text).split('\n');
   return [s.x, s.y, s.x + Math.max(...lines.map(l => l.length)) * size * .55, s.y + lines.length * size * 1.25];
 }
-function change(fn) {
-  board.undo.push(JSON.stringify(board.shapes));
-  fn();
+function segDist(px, py, ax, ay, bx, by) {
+  const dx = bx - ax, dy = by - ay, len = dx * dx + dy * dy;
+  const t = len ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len)) : 0;
+  return Math.hypot(px - ax - t * dx, py - ay - t * dy);
+}
+function hits(s, x, y, r) {
+  const [x0, y0, x1, y1] = bbox(s), tol = r + (s.size || s.width || 3) / 2;
+  if (x < x0 - tol || x > x1 + tol || y < y0 - tol || y > y1 + tol) return false;
+  if (s.type === 'ink' || s.type === 'path') {
+    const p = s.points;
+    if (p.length === 1) return Math.hypot(x - p[0][0], y - p[0][1]) <= tol;
+    for (let i = 1; i < p.length; i++) if (segDist(x, y, p[i - 1][0], p[i - 1][1], p[i][0], p[i][1]) <= tol) return true;
+    return false;
+  }
+  if (s.type === 'arrow') return segDist(x, y, s.x1, s.y1, s.x2, s.y2) <= tol;
+  if (s.type === 'rect') return !!s.fill || Math.min(Math.abs(x - x0), Math.abs(x - x1), Math.abs(y - y0), Math.abs(y - y1)) <= tol;
+  return true;   // text: inside its box
+}
+
+// ---- edits, undo, saving
+function pushUndo(before = JSON.stringify(board.shapes)) {
+  board.undo.push(before);
+  if (board.undo.length > 200) board.undo.shift();
+  board.redo = [];
+}
+function grow(s) {
+  const bottom = bbox(s)[3];
+  if (bottom < board.height - 400) return false;
+  board.height = Math.ceil((bottom + 400) / PAGE_H + 1) * PAGE_H;
+  return true;
+}
+function commitShape(s) {
+  pushUndo();
+  board.shapes.push(s);
+  if (grow(s)) drawBoard();
+  else { drawShape(board.bctx, s); drawLive(); }
+  saveBoardSoon();
+}
+function undoRedo(from, to) {
+  if (!from.length) return;
+  to.push(JSON.stringify(board.shapes));
+  board.shapes = JSON.parse(from.pop());
   drawBoard(); saveBoardSoon();
 }
 function boardStatus(text) {
@@ -510,108 +653,194 @@ function boardStatus(text) {
 function saveBoardSoon() {
   clearTimeout(board.saveTimer);
   boardStatus('Saving…');
-  board.saveTimer = setTimeout(flushBoard, 500);
+  board.saveTimer = setTimeout(flushBoard, 800);
 }
 function flushBoard() {
   clearTimeout(board.saveTimer);
   if (!board.sid || !$('#cv')) return;
-  drawBoard();
-  api(`/api/sessions/${board.sid}/board`, {shapes: board.shapes, png: $('#cv').toDataURL('image/png')})
+  const {sid, shapes, paper, height} = board;
+  api(`/api/sessions/${sid}/board`, {shapes, paper, height, png: $('#cv').toDataURL('image/png')})
     .then(() => boardStatus('Saved to whiteboard.png / whiteboard.json in the session workspace. Not sent to the tutor.'))
     .catch(e => boardStatus('Save failed: ' + e.message));
 }
 async function loadBoard(id) {
-  const b = await api(`/api/sessions/${id}/board`).catch(() => ({shapes: []}));
-  return Array.isArray(b.shapes) ? b.shapes : [];
+  const b = await api(`/api/sessions/${id}/board`).catch(() => ({}));
+  const shapes = Array.isArray(b.shapes) ? b.shapes : [];
+  const bottom = Math.max(0, ...shapes.map(s => bbox(s)[3]));
+  return {shapes, paper: b.paper || 'lined', height: Math.max(b.height || 0, 2 * PAGE_H, Math.ceil((bottom + 400) / PAGE_H) * PAGE_H)};
 }
-// If whiteboard.json was edited outside the page (by hand, or the tutor when asked), redraw
-// and re-render the PNG to match.
+// If whiteboard.json was edited outside the page (by hand, or by the tutor when asked), redraw it.
 async function syncBoard(id) {
-  if (board.sid !== id) return;
-  const shapes = await loadBoard(id);
-  if (JSON.stringify(shapes) === JSON.stringify(board.shapes)) return;
-  board.undo.push(JSON.stringify(board.shapes));
-  board.shapes = shapes;
-  flushBoard();
+  if (board.sid !== id || board.drawing) return;
+  const b = await loadBoard(id);
+  if (JSON.stringify(b.shapes) === JSON.stringify(board.shapes)) return;
+  pushUndo();
+  Object.assign(board, b);
+  drawBoard(); flushBoard();
 }
+
+// ---- input
+function boardPos(e) {
+  const r = $('#live').getBoundingClientRect();
+  return [Math.round((e.clientX - r.left) * BOARD_W / r.width * 10) / 10,
+          Math.round((e.clientY - r.top) * board.height / r.height * 10) / 10];
+}
+function inkPoint(e) {
+  const [x, y] = boardPos(e);
+  return [x, y, e.pointerType === 'pen' ? Math.round(Math.max(e.pressure, 0.05) * 100) / 100 : 0.5];
+}
+function eraseAt(x, y) {
+  const before = board.shapes.length;
+  board.shapes = board.shapes.filter(s => !hits(s, x, y, 10));
+  if (board.shapes.length === before) return;
+  if (!board.erasing.hit) { pushUndo(board.erasing.before); board.erasing.hit = true; }
+  drawBoard();
+}
+function openTextBox(x, y) {
+  const sheet = $('#sheet'), scale = sheet.clientWidth / BOARD_W, color = board.color;
+  const ta = document.createElement('textarea');
+  ta.className = 'boardtext';
+  Object.assign(ta.style, {left: x * scale + 'px', top: y * scale + 'px', fontSize: 28 * scale + 'px', color});
+  ta.rows = 1;
+  sheet.appendChild(ta);
+  setTimeout(() => ta.focus());
+  let done = false;
+  const finish = keep => {
+    if (done) return;
+    done = true;
+    const text = ta.value.replace(/\s+$/, '');
+    ta.remove();
+    if (keep && text) commitShape({type: 'text', x, y, text, color, size: 28});
+  };
+  ta.oninput = () => { ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 'px'; ta.style.width = Math.max(120, ta.scrollWidth) + 'px'; };
+  ta.onkeydown = e => {
+    e.stopPropagation();
+    if (e.key === 'Escape') finish(false);
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) finish(true);
+  };
+  ta.onblur = () => finish(true);
+}
+
+function selectTool(t) {
+  board.tool = t;
+  document.querySelectorAll('#board [data-tool]').forEach(x => x.classList.toggle('on', x.dataset.tool === t));
+  const live = $('#live');
+  if (live) { live.classList.toggle('erasing', t === 'eraser'); live.classList.toggle('typing', t === 'text'); }
+}
+document.addEventListener('keydown', e => {
+  const panel = $('#board');
+  if (!panel || panel.hidden || /^(TEXTAREA|INPUT|SELECT)$/.test(e.target.tagName)) return;
+  const k = e.key.toLowerCase();
+  if (k === 'escape') { board.show?.(false); return; }
+  if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); e.shiftKey ? undoRedo(board.redo, board.undo) : undoRedo(board.undo, board.redo); }
+  else if ((e.ctrlKey || e.metaKey) && k === 'y') { e.preventDefault(); undoRedo(board.redo, board.undo); }
+  else if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+    const t = {p: 'pen', h: 'hl', e: 'eraser', t: 'text', b: 'rect', a: 'arrow'}[k];
+    if (t) selectTool(t);
+  }
+});
 
 async function initBoard(id) {
-  Object.assign(board, {sid: id, shapes: await loadBoard(id), undo: [], drawing: null});
-  const cv = $('#cv'), panel = $('#board'), btn = $('#boardbtn');
+  Object.assign(board, {sid: id, undo: [], redo: [], drawing: null, erasing: null, scroll: null}, await loadBoard(id));
+  if (board.sid !== id || !$('#cv')) return;
+  const cv = $('#cv'), live = $('#live'), paper = $('#paper'), panel = $('#board'), btn = $('#boardbtn');
+  board.bctx = cv.getContext('2d');
+  board.lctx = live.getContext('2d', {desynchronized: true});   // lower-latency ink where supported
+  $('#paperkind').value = board.paper;
   const show = on => {
+    if (!on && document.activeElement?.classList.contains('boardtext')) document.activeElement.blur();
     panel.hidden = !on;
-    $('#body').classList.toggle('with-board', on);
-    btn.classList.toggle('on', on);
-    try { localStorage.setItem('tutor-board-open', on ? '1' : ''); } catch {}
-    if (on) drawBoard();
+    document.body.classList.toggle('board-open', on);
+    if (on) drawBoard(); else flushBoard();
   };
-  let open = false;
-  try { open = !!localStorage.getItem('tutor-board-open'); } catch {}
-  show(open || false);
-  btn.onclick = () => show(panel.hidden);
+  board.show = show;
+  show(false);
+  btn.onclick = $('#boardfab').onclick = () => show(true);
+  $('#boarddone').onclick = () => show(false);
   boardStatus('Your scratch pad. Saves to the session workspace; not sent to the tutor.');
+  selectTool(board.tool);
 
-  panel.querySelectorAll('[data-tool]').forEach(b => b.onclick = () => {
-    board.tool = b.dataset.tool;
-    panel.querySelectorAll('[data-tool]').forEach(x => x.classList.toggle('on', x === b));
+  panel.querySelectorAll('[data-tool]').forEach(b => b.onclick = () => selectTool(b.dataset.tool));
+  panel.querySelectorAll('[data-color]').forEach(b => {
+    b.classList.toggle('on', b.dataset.color === board.color);
+    b.onclick = () => {
+      board.color = b.dataset.color;
+      panel.querySelectorAll('[data-color]').forEach(x => x.classList.toggle('on', x === b));
+      if (board.tool === 'eraser' || board.tool === 'text') selectTool('pen');
+    };
   });
-  panel.querySelectorAll('[data-color]').forEach(b => b.onclick = () => {
-    board.color = b.dataset.color;
-    panel.querySelectorAll('[data-color]').forEach(x => x.classList.toggle('on', x === b));
+  panel.querySelectorAll('[data-size]').forEach(b => {
+    b.classList.toggle('on', +b.dataset.size === board.size);
+    b.onclick = () => { board.size = +b.dataset.size; panel.querySelectorAll('[data-size]').forEach(x => x.classList.toggle('on', x === b)); };
   });
-  $('#undo').onclick = () => {
-    if (!board.undo.length) return;
-    board.shapes = JSON.parse(board.undo.pop());
-    drawBoard(); saveBoardSoon();
+  $('#paperkind').onchange = e => { board.paper = e.target.value; drawBoard(); saveBoardSoon(); };
+  $('#undo').onclick = () => undoRedo(board.undo, board.redo);
+  $('#redo').onclick = () => undoRedo(board.redo, board.undo);
+  $('#clear').onclick = () => {
+    if (!board.shapes.length || !confirm('Clear the whiteboard? (Undo brings it back.)')) return;
+    pushUndo(); board.shapes = []; drawBoard(); saveBoardSoon();
   };
-  $('#clear').onclick = () => { if (board.shapes.length && confirm('Clear the whiteboard?')) change(() => { board.shapes = []; }); };
 
-  const pos = e => {
-    const r = cv.getBoundingClientRect();
-    return [Math.round((e.clientX - r.left) * cv.width / r.width), Math.round((e.clientY - r.top) * cv.height / r.height)];
-  };
-  cv.onpointerdown = e => {
-    const [x, y] = pos(e), c = board.color;
-    if (board.tool === 'text') {
-      const t = prompt('Text');
-      if (t) change(() => board.shapes.push({type: 'text', x, y, text: t, color: c, size: 28}));
+  live.onpointerdown = e => {
+    if (e.pointerType === 'pen') board.penSeen = true;
+    if (board.drawing || board.erasing || board.scroll) return;      // a second contact (palm) while busy
+    if (e.pointerType === 'touch' && board.penSeen) {                  // pen in use: fingers scroll, palms don't ink
+      board.scroll = {id: e.pointerId, y: e.clientY, top: paper.scrollTop};
+      live.setPointerCapture(e.pointerId);
       return;
     }
+    if (e.button > 0) return;
+    e.preventDefault();
+    const [x, y] = boardPos(e), size = BOARD_SIZES[board.size];
+    if (board.tool === 'text') return openTextBox(x, y);
+    live.setPointerCapture(e.pointerId);
     if (board.tool === 'eraser') {
-      const i = board.shapes.findLastIndex(s => {
-        const [x0, y0, x1, y1] = bbox(s);
-        return x >= x0 - 10 && x <= x1 + 10 && y >= y0 - 10 && y <= y1 + 10;
-      });
-      if (i >= 0) change(() => board.shapes.splice(i, 1));
+      board.erasing = {id: e.pointerId, before: JSON.stringify(board.shapes), hit: false};
+      return eraseAt(x, y);
+    }
+    const c = board.color;
+    board.drawing = board.tool === 'pen' ? {type: 'ink', pen: 'pen', color: c, size, sim: e.pointerType !== 'pen', points: [inkPoint(e)]}
+      : board.tool === 'hl' ? {type: 'ink', pen: 'hl', color: c === BOARD_COLORS[0] ? '#f2cf3a' : c, size: 24, sim: false, points: [[x, y, 0.5]]}
+      : board.tool === 'rect' ? {type: 'rect', x, y, w: 0, h: 0, color: c, width: size / 2 + 1.5}
+      : {type: 'arrow', x1: x, y1: y, x2: x, y2: y, color: c, width: size / 2 + 1.5};
+    board.drawing.pid = e.pointerId;
+    drawLiveSoon();
+  };
+  live.onpointermove = e => {
+    if (board.scroll?.id === e.pointerId) { paper.scrollTop = board.scroll.top - (e.clientY - board.scroll.y); return; }
+    const events = e.getCoalescedEvents?.().length ? e.getCoalescedEvents() : [e];   // every pen sample, not one per frame
+    if (board.erasing?.id === e.pointerId) { events.forEach(ev => eraseAt(...boardPos(ev))); return; }
+    const d = board.drawing;
+    if (!d || d.pid !== e.pointerId) return;
+    if (d.type === 'ink') {
+      for (const ev of events) {
+        const p = d.pen === 'hl' ? [...boardPos(ev), 0.5] : inkPoint(ev), q = d.points.at(-1);
+        if (Math.hypot(p[0] - q[0], p[1] - q[1]) >= 0.8) d.points.push(p);
+      }
+    } else {
+      const [x, y] = boardPos(e);
+      if (d.type === 'rect') { d.w = x - d.x; d.h = y - d.y; } else { d.x2 = x; d.y2 = y; }
+    }
+    drawLiveSoon();
+  };
+  live.onpointerup = live.onpointercancel = e => {
+    if (board.scroll?.id === e.pointerId) { board.scroll = null; return; }
+    if (board.erasing?.id === e.pointerId) {
+      if (board.erasing.hit) saveBoardSoon();
+      board.erasing = null;
       return;
     }
-    cv.setPointerCapture(e.pointerId);
-    board.drawing = board.tool === 'pen' ? {type: 'path', points: [[x, y]], color: c, width: 3}
-      : board.tool === 'rect' ? {type: 'rect', x, y, w: 0, h: 0, color: c}
-      : {type: 'arrow', x1: x, y1: y, x2: x, y2: y, color: c, width: 3};
-  };
-  cv.onpointermove = e => {
     const d = board.drawing;
-    if (!d) return;
-    const [x, y] = pos(e);
-    if (d.type === 'path') {
-      const [px, py] = d.points.at(-1);
-      if (Math.hypot(x - px, y - py) > 2) d.points.push([x, y]);
-    } else if (d.type === 'rect') { d.w = x - d.x; d.h = y - d.y; }
-    else { d.x2 = x; d.y2 = y; }
-    drawBoard();
-  };
-  cv.onpointerup = cv.onpointercancel = () => {
-    const d = board.drawing;
+    if (!d || d.pid !== e.pointerId) return;
     board.drawing = null;
-    if (!d) return;
+    delete d.pid;
     if (d.type === 'rect') {
       if (d.w < 0) { d.x += d.w; d.w = -d.w; }
       if (d.h < 0) { d.y += d.h; d.h = -d.h; }
-      if (d.w < 4 && d.h < 4) return drawBoard();
+      if (d.w < 4 && d.h < 4) return drawLive();
     }
-    if (d.type === 'arrow' && Math.hypot(d.x2 - d.x1, d.y2 - d.y1) < 6) return drawBoard();
-    change(() => board.shapes.push(d));
+    if (d.type === 'arrow' && Math.hypot(d.x2 - d.x1, d.y2 - d.y1) < 6) return drawLive();
+    commitShape(d);
   };
 }
 

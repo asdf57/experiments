@@ -16,6 +16,8 @@ skills:
 
 Code: [[Workspaces/2026-12-06-data-alignment-linebench/RUN|RUN.md]] · Full conversation: [[Workspaces/2026-12-06-data-alignment-linebench/TRANSCRIPT|transcript]]
 
+![[Workspaces/2026-12-06-data-alignment-linebench/whiteboard.png]]
+
 ## Summary
 
 The learner started from the buffer setup in `linebench.c`, then asked to go back to the
@@ -89,5 +91,6 @@ We covered three things:
 - `mofs/experiments/alignment/linebench.c` is the benchmark under study. It hasn't been run in
   the session yet.
 - `mofs/experiments/alignment/alignment.c` is a sibling experiment (not discussed yet).
+- `experiments/sessions/2026-12-06-data-alignment-linebench/whiteboard.png` is the session whiteboard (with `whiteboard.json`).
 - `experiments/sessions/2026-12-06-data-alignment-linebench/` is the workspace, with build
   commands in [[Workspaces/2026-12-06-data-alignment-linebench/RUN|RUN.md]].

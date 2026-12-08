@@ -223,7 +223,11 @@ def save_board(sess, body):
     """The learner's scratch pad: whiteboard.json (shapes, editable) + whiteboard.png (render).
     Never sent to Claude: images cost tokens on every later turn."""
     ws = Path(sess["workspace"])
-    Path(ws, "whiteboard.json").write_text(json.dumps({"shapes": body.get("shapes", [])}, indent=1))
+    data = {k: body[k] for k in ("paper", "height") if k in body} | {"shapes": body.get("shapes", [])}
+    shapes = data.pop("shapes")   # one shape per line, so git diffs stay readable
+    head = json.dumps(data)[1:-1]
+    Path(ws, "whiteboard.json").write_text(
+        "{" + (head + ", " if head else "") + '"shapes": [\n' + ",\n".join(map(json.dumps, shapes)) + "\n]}\n")
     png = body.get("png") or ""
     if png.startswith("data:image/png;base64,"):
         Path(ws, "whiteboard.png").write_bytes(base64.b64decode(png.split(",", 1)[1]))
@@ -486,6 +490,8 @@ class Handler(BaseHTTPRequestHandler):
         parts = self.path.strip("/").split("/")
         if self.path == "/":
             return self.send(200, (APP / "index.html").read_bytes(), "text/html; charset=utf-8")
+        if parts[0] == "vendor" and len(parts) == 2 and (APP / "vendor" / parts[1]).is_file():
+            return self.send(200, (APP / "vendor" / parts[1]).read_bytes(), "text/javascript")
         if parts == ["api", "limits"]:
             return self.send(200, json.loads(LIMITS.read_text()) if LIMITS.exists() else {})
         conn = db()
