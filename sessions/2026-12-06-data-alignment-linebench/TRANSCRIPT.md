@@ -2,7 +2,7 @@
 title: "Data alignment & linebench"
 tags: [transcript]
 created: 2026-12-07 03:28:38
-state: {"topic": "Data alignment (and why linebench exists)", "focus": "cache lines & why splits happen", "skills": [{"name": "what \"aligned\" means", "level": 3}, {"name": "what the C standard says", "level": 1}, {"name": "what hardware does (traps vs. ok)", "level": 1}, {"name": "cache lines & why splits happen", "level": 2}, {"name": "the cost of a split (linebench)", "level": null}, {"name": "safe unaligned reads (memcpy)", "level": null}, {"name": "linebench mechanics", "level": null}]}
+state: {"topic": "Data alignment (and why linebench exists)", "focus": "what \"aligned\" means", "skills": [{"name": "what \"aligned\" means", "level": 2}, {"name": "what the C standard says", "level": 1}, {"name": "what hardware does (traps vs. ok)", "level": 1}, {"name": "cache lines & why splits happen", "level": 2}, {"name": "the cost of a split (linebench)", "level": null}, {"name": "safe unaligned reads (memcpy)", "level": null}, {"name": "linebench mechanics", "level": null}]}
 ---
 
 # Data alignment & linebench
@@ -501,3 +501,13 @@ Check that rule against the case you just worked out yourself. With 60-byte line
 There's also a slip in the packing example. A byte is 1 byte, so 64 of them fit in a 64-byte chunk. Eight per chunk is right for a `uint64_t`, which is 8 bytes, so I'll assume that's what you meant. Your instinct about "neatly packing" a whole number of values into the line is the right one.
 
 **Question:** Your "L ≥ S" rule says 60-byte lines are fine for 8-byte values, but we saw one split. Using the "pack a whole number of values" idea you just described, what's wrong with 60 and 8, and what's the correct condition on L and S?
+
+**You** · 2026-12-08 13:18:57
+
+But 56 isn't some power of two... So isn't that example flawed?
+
+**Tutor** · 2026-12-08 13:19:03
+
+The definition of "aligned" doesn't mention powers of two. You used it yourself two answers ago, when you said 56 is the last 8-aligned offset in a 64-byte line. Powers of two came up for the *sizes* (2, 4, 8, 64), not for the addresses.
+
+**Question:** By the definition, which of these addresses are aligned for a `uint64_t`: 32, 40, 48, 56, 60? Is 56 any less aligned than 32?
