@@ -494,7 +494,8 @@ const board = {sid: null, shapes: [], paper: 'lined', height: 2 * PAGE_H, undo: 
 
 function strokeOptions(s) {
   const hl = s.pen === 'hl';
-  return {size: s.size, thinning: hl ? 0 : 0.6, smoothing: 0.6, streamline: 0.45, simulatePressure: !!s.sim,
+  // a real pen gets full pressure response; mouse/finger (simulated pressure) stays near the chosen size
+  return {size: s.size, thinning: hl ? 0 : s.sim ? 0.25 : 0.6, smoothing: 0.6, streamline: 0.45, simulatePressure: !!s.sim,
           last: true, start: {taper: 0, cap: true}, end: {taper: hl ? 0 : s.size * 2.5, cap: true}};
 }
 function outlinePath(pts) {
