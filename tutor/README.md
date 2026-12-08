@@ -34,8 +34,9 @@ make Claude Code run commands as you. Over Tailscale, use `TUTOR_HOST=<tailscale
 | `TUTOR_AUTOSAVE_SECS` | `300` | also commit + push notes edited directly in Obsidian |
 
 The sidebar shows plan usage (5-hour and 7-day windows) from the last Claude call.
-**Whiteboard** (floating button, always visible; opens full screen, Esc or Done closes): your
-scratch pad. Dark paper with white ink by default (Dark/Light switch; colours adapt). Pressure-sensitive ink with smoothing and tapering (vendored
+**Whiteboard** (floating button, always visible; tap opens full screen, Esc or Done closes; hold
+the button and drag it to the top to dock the board over the top half, with the chat underneath;
+drag the grip under the board to resize, **Dock / Full screen** switches): your scratch pad. Dark paper with white ink by default (Dark/Light switch; colours adapt). Pressure-sensitive ink with smoothing and tapering (vendored
 [perfect-freehand](https://github.com/steveruizok/perfect-freehand), MIT), highlighter, stroke
 eraser, text, box, arrow, lined/grid/dot paper that grows as you write, zoom (pinch,
 Ctrl+scroll, Ctrl+= / Ctrl+- / Ctrl+0, or the − % + buttons), undo/redo
