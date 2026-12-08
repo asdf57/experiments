@@ -702,7 +702,10 @@ function animate(ts) {
   const d = board.drawing || board.settling;
   let more = false;
   if (d?.type === 'ink') {
-    const total = d.cum.at(-1), tau = GLIDES[board.glide];
+    // speed-aware glide: fast sweeps trail more, slow small writing stays tight under the nib.
+    // Speed decays once the pen stops sending events, so the tip settles in quickly.
+    const idle = ts - d.lt, v = idle > 30 ? d.v * Math.exp(-(idle - 30) / 60) : d.v;
+    const total = d.cum.at(-1), tau = GLIDES[board.glide] * Math.min(1.4, Math.max(0.25, 0.25 + v / 1.2));
     const dt = Math.min(50, ts - (d.ts ?? ts));
     d.ts = ts;
     d.shown = tau ? d.shown + (total - d.shown) * (1 - Math.exp(-dt / tau)) : total;
@@ -715,6 +718,7 @@ function animate(ts) {
 }
 function finishInk(d) {   // strip live-only fields before the stroke is stored
   delete d.pid; delete d.by; delete d.cum; delete d.shown; delete d.ts;
+  delete d.v; delete d.pr; delete d.lx; delete d.ly; delete d.lt;
   return d;
 }
 function settle() {   // a lifted stroke still gliding: finish it now
@@ -1005,7 +1009,8 @@ async function initBoard(id) {
       : {type: 'arrow', x1: x, y1: y, x2: x, y2: y, color: c, width: size / 2 + 1.5};
     board.drawing.pid = e.pointerId;
     board.drawing.by = e.pointerType;
-    if (board.drawing.type === 'ink') { board.drawing.cum = [0]; board.drawing.shown = 0; }
+    if (board.drawing.type === 'ink')
+      Object.assign(board.drawing, {cum: [0], shown: 0, v: 0, pr: board.drawing.points[0][2], lx: e.clientX, ly: e.clientY, lt: e.timeStamp});
     drawLiveSoon();
   };
   live.onpointermove = e => {
@@ -1024,9 +1029,22 @@ async function initBoard(id) {
     if (!d || d.pid !== e.pointerId) return;
     const pt = ev => d.pen === 'hl' ? [...boardPos(ev), 0.5] : inkPoint(ev);
     if (d.type === 'ink') {
-      for (const ev of events) addInkPoint(d, pt(ev));
+      for (const ev of events) {
+        const p = pt(ev), dt = ev.timeStamp - d.lt;
+        if (dt > 0) {   // pen speed in screen px/ms, smoothed over ~40ms
+          d.v += (Math.hypot(ev.clientX - d.lx, ev.clientY - d.ly) / dt - d.v) * Math.min(1, dt / 40);
+          d.lx = ev.clientX; d.ly = ev.clientY; d.lt = ev.timeStamp;
+        }
+        if (d.pen === 'pen' && !d.sim) {
+          // real pen: smooth the pressure (no lumpy width) and thin fast strokes a little, like a nib
+          const raw = p[2] * (1 - 0.3 * Math.min(1, d.v / 1.5));
+          d.pr += (raw - d.pr) * 0.3;
+          p[2] = Math.round(d.pr * 100) / 100;
+        }
+        addInkPoint(d, p);
+      }
       if (GLIDES[board.glide]) return drawLiveSoon();   // the glide animates at display rate
-      board.predicted = (e.getPredictedEvents?.() || []).slice(0, 3).map(pt);
+      board.predicted = (e.getPredictedEvents?.() || []).slice(0, 3).map(pt).map(p => d.sim ? p : [p[0], p[1], d.pr]);
       d.shown = d.cum.at(-1);
     } else {
       const [x, y] = boardPos(e);

@@ -41,7 +41,8 @@ eraser, text, box, arrow, lined/grid/dot paper that grows as you write, zoom (pi
 Ctrl+scroll, Ctrl+= / Ctrl+- / Ctrl+0, or the − % + buttons), undo/redo
 (Ctrl+Z / Ctrl+Shift+Z), keys P H E T B A for tools. With a pen, fingers scroll and palms
 don't ink; the pen always wins over a palm that landed first. **Ink feel**: *glide* (default) lets
-the ink trail the pen along its exact path and settle into it, *silky* trails more, *instant* draws
+the ink trail the pen along its exact path and settle into it, *silky* trails more (both trail further on fast sweeps, barely at all on slow small writing; pen
+pressure is smoothed and fast strokes come out slightly thinner, like a nib), *instant* draws
 at the pen with prediction. Low-latency ink: one opaque desynchronized canvas plus pen prediction; the status
 line under the board says what your browser actually enabled (`localStorage['tutor-lowlatency'] = '0'`
 turns the low-latency canvas off if a device misbehaves). Autosaved as `whiteboard.png` / `.json` in the workspace and committed with it.
