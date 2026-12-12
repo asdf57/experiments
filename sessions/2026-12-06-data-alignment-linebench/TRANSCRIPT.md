@@ -2,7 +2,7 @@
 title: "Data alignment & linebench"
 tags: [transcript]
 created: 2026-12-07 03:28:38
-state: {"topic": "Data alignment (and why linebench exists)", "focus": "what \"aligned\" means", "skills": [{"name": "what \"aligned\" means", "level": 2}, {"name": "what the C standard says", "level": 1}, {"name": "what hardware does (traps vs. ok)", "level": 1}, {"name": "cache lines & why splits happen", "level": 2}, {"name": "the cost of a split (linebench)", "level": null}, {"name": "safe unaligned reads (memcpy)", "level": null}, {"name": "linebench mechanics", "level": null}]}
+state: {"topic": "Data alignment (and why linebench exists)", "focus": "cache lines & why splits happen", "skills": [{"name": "what \"aligned\" means", "level": 3}, {"name": "what the C standard says", "level": 1}, {"name": "what hardware does (traps vs. ok)", "level": 1}, {"name": "cache lines & why splits happen", "level": 2}, {"name": "the cost of a split (linebench)", "level": null}, {"name": "safe unaligned reads (memcpy)", "level": null}, {"name": "linebench mechanics", "level": null}]}
 ---
 
 # Data alignment & linebench
@@ -539,3 +539,17 @@ Would it be any multiple of the byte size of T? So for a uint32 it could be 0 or
 That's the right rule: an address is aligned for `T` if it's a multiple of `sizeof(T)`, and you remembered it on your own. Your list skipped one, though. It goes 0, 4, 8, 16, with nothing between 8 and 16. Last time you also suspected 56 was "flawed" because it isn't a power of two. I think those two are related.
 
 **Question:** Is address 12 aligned for a `uint32_t`? Is 56 aligned for a `uint64_t`? Answer with your rule, then sort 0x1004, 0x1005, 0x1006 and 0x1008 into aligned or not for a `uint32_t`.
+
+**You** · 2026-12-12 16:43:28
+
+Yes 12 would be aligned. 56 is indeed aligned for uint64 which has 8 bytes. For uint32 0x1005 and 0x1006 are not aligned
+
+**Tutor** · 2026-12-12 16:43:36
+
+All correct. 12 = 3×4 and 56 = 7×8 are both aligned, because the rule asks for a multiple of the size, not a power of two. 0x1004 and 0x1008 are aligned for a `uint32_t`; 0x1005 and 0x1006 aren't.
+
+That settles your objection from last time. 56 *is* a properly aligned address for a `uint64_t`, so the 60-byte-line example holds: an aligned 8-byte value at 56 covers bytes 56–63, and the line boundary at 60 falls in the middle of it.
+
+So we're back at the open question. You suggested **L ≥ S**, and 60 ≥ 8, yet the value still split.
+
+**Question:** What's the correct condition on the line size `L` and the value size `S` so that a value at an `S`-aligned address never splits? Explain it with your "pack a whole number of values into the line" picture: what goes wrong with 60 and 8 that doesn't with 64 and 8?
