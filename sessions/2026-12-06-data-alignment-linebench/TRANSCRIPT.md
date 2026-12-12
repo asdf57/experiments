@@ -553,3 +553,15 @@ That settles your objection from last time. 56 *is* a properly aligned address f
 So we're back at the open question. You suggested **L ≥ S**, and 60 ≥ 8, yet the value still split.
 
 **Question:** What's the correct condition on the line size `L` and the value size `S` so that a value at an `S`-aligned address never splits? Explain it with your "pack a whole number of values into the line" picture: what goes wrong with 60 and 8 that doesn't with 64 and 8?
+
+**You** · 2026-12-12 16:50:44
+
+I mean line size just needs to be some multiple of 2. Now whether we can store some data type value in it is dependent on what's stored inteh cache and the size. For instance to store a uint64 we need at least 8 bytes in the line. If we cannot write the value to some multiple of the data type then it cannot fit in the cache without getting truncated.
+
+**Tutor** · 2026-12-12 16:50:52
+
+Test your new rule against the same example. 60 = 2 × 30, so 60 is a multiple of 2, and by your rule it should be fine. But the 8-byte value at 56 still split.
+
+Keep "truncated" in mind as well. We'll check later whether that's really what happens to a value that crosses a line.
+
+**Question:** Divide each line size by 8. How many 8-byte slots fit in a 64-byte line, and how many in a 60-byte line? What does the second answer tell you about the last slot, and which property of `L` (relative to `S`, not to 2) rules that out?
