@@ -565,3 +565,13 @@ Test your new rule against the same example. 60 = 2 × 30, so 60 is a multiple o
 Keep "truncated" in mind as well. We'll check later whether that's really what happens to a value that crosses a line.
 
 **Question:** Divide each line size by 8. How many 8-byte slots fit in a 64-byte line, and how many in a 60-byte line? What does the second answer tell you about the last slot, and which property of `L` (relative to `S`, not to 2) rules that out?
+
+**You** · 2026-12-12 16:55:36
+
+8 would fit. In a 60 byte line you could only fit the integer part of the division of 60 / 8 which would be 7. So you could store 7 values. So given the cache size L we divide it by the size of our data type and take the integer part of the division.
+
+**Tutor** · 2026-12-12 16:55:44
+
+The counting is right: 8 slots in a 64-byte line and 7 full slots in a 60-byte line, with 4 bytes left over. The conclusion skips something, though. The cache doesn't decide where values go. Your program does, and memory runs on continuously past the line boundary. An array of `uint64_t` starting at 0 puts element 7 at address 56. That address is aligned, so nothing prevents a value from sitting there, and it covers 56–63 whether the line is 60 bytes or 64.
+
+**Question:** Look at the 4 leftover bytes in the 60-byte case. What happens to the aligned slot that starts in them? Then state the condition on `L` and `S` that makes the leftover zero for every line, so no aligned slot ever starts in a gap like that.
