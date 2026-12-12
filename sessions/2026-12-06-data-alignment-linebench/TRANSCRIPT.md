@@ -529,3 +529,13 @@ Here's where we got to, so you can pick it back up:
 Since it's been a few days, we'll start again at step 2, and you answer from memory:
 
 **Question:** In your own words, when is an address aligned for a type `T`? Using your rule, which of 0x1004, 0x1005, 0x1006 and 0x1008 are aligned for a `uint32_t`?
+
+**You** · 2026-12-12 16:41:50
+
+Would it be any multiple of the byte size of T? So for a uint32 it could be 0 or 4 or 8 or 16?
+
+**Tutor** · 2026-12-12 16:41:57
+
+That's the right rule: an address is aligned for `T` if it's a multiple of `sizeof(T)`, and you remembered it on your own. Your list skipped one, though. It goes 0, 4, 8, 16, with nothing between 8 and 16. Last time you also suspected 56 was "flawed" because it isn't a power of two. I think those two are related.
+
+**Question:** Is address 12 aligned for a `uint32_t`? Is 56 aligned for a `uint64_t`? Answer with your rule, then sort 0x1004, 0x1005, 0x1006 and 0x1008 into aligned or not for a `uint32_t`.
