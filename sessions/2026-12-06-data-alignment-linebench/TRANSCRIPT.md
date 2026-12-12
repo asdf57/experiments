@@ -511,3 +511,21 @@ But 56 isn't some power of two... So isn't that example flawed?
 The definition of "aligned" doesn't mention powers of two. You used it yourself two answers ago, when you said 56 is the last 8-aligned offset in a 64-byte line. Powers of two came up for the *sizes* (2, 4, 8, 64), not for the addresses.
 
 **Question:** By the definition, which of these addresses are aligned for a `uint64_t`: 32, 40, 48, 56, 60? Is 56 any less aligned than 32?
+
+**You** · 2026-12-12 16:36:15
+
+Let's start from the top. It's been a few days so I forget where we left off.
+
+**Tutor** · 2026-12-12 16:36:27
+
+Here's where we got to, so you can pick it back up:
+
+1. **Your original question:** why can't you just read `*(uint16_t*)(buf + 5)`? linebench is an experiment built around part of that question.
+2. **What "aligned" means:** we settled on a definition, which I won't repeat here because you're about to be asked for it.
+3. **Who cares:** we split this into three separate questions: what the word means, what the CPU does, and what C says. They have different answers.
+4. **Why the rule prevents cache-line splits:** you worked out that 2-byte values at even offsets fill a 64-byte line exactly, 0–1 through 62–63. Then we tried a made-up 60-byte line and saw that an 8-byte value at 56 splits.
+5. **Where we stopped:** the general condition on line size `L` and value size `S`. You'd suggested "L ≥ S", and you'd asked whether the 56 example was flawed because 56 isn't a power of two. Both are still open.
+
+Since it's been a few days, we'll start again at step 2, and you answer from memory:
+
+**Question:** In your own words, when is an address aligned for a type `T`? Using your rule, which of 0x1004, 0x1005, 0x1006 and 0x1008 are aligned for a `uint32_t`?
