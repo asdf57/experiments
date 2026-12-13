@@ -41,10 +41,10 @@ drag the grip under the board to resize, **Dock / Full screen** switches): your 
 eraser, text, box, arrow, lined/grid/dot paper that grows as you write, zoom (pinch,
 Ctrl+scroll, Ctrl+= / Ctrl+- / Ctrl+0, or the − % + buttons), undo/redo
 (Ctrl+Z / Ctrl+Shift+Z), keys P H E T B A for tools. With a pen, fingers scroll and palms
-don't ink; the pen always wins over a palm that landed first. **Ink feel**: *glide* (default) lets
-the ink trail the pen along its exact path and settle into it, *silky* trails more (both trail further on fast sweeps, barely at all on slow small writing; pen
-pressure is smoothed and fast strokes come out slightly thinner, like a nib), *instant* draws
-at the pen with prediction. Low-latency ink: one opaque desynchronized canvas plus pen prediction; the status
+don't ink; the pen always wins over a palm that landed first. **Lag slider** (0–120 ms, default 28,
+double-click resets): how far the ink tip trails the pen. Above 0 the ink glides along the pen's exact path and
+settles into it, trailing further on fast sweeps and barely at all on slow small writing (pen pressure is
+smoothed and fast strokes come out slightly thinner, like a nib); 0 is *instant*: drawn at the pen with prediction. Low-latency ink: one opaque desynchronized canvas plus pen prediction; the status
 line under the board says what your browser actually enabled (`localStorage['tutor-lowlatency'] = '0'`
 turns the low-latency canvas off if a device misbehaves). Autosaved as `whiteboard.png` / `.json` in the workspace and committed with it.
 Never sent to the tutor (images cost tokens every turn).
