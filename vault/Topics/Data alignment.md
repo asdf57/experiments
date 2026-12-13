@@ -8,7 +8,8 @@ tags: [topic, c, alignment]
 An address is **aligned for a type T** when it is a multiple of `alignof(T)`. For the basic
 integer types that is usually their size: 2 for `uint16_t`, 4 for `uint32_t`, 8 for `uint64_t`.
 For example, with `buf` at 0x1000, `buf+4` and `buf+6` are 2-byte aligned and `buf+5` is not.
-For a power-of-two alignment, the test is `(addr & (align - 1)) == 0`.
+"Aligned" means a multiple of the alignment, not a power of two. 12 is 4-aligned and 56 is
+8-aligned. Powers of two matter for the *sizes*, not the addresses. For a power-of-two alignment, the test is `(addr & (align - 1)) == 0`.
 
 Why it matters:
 
@@ -31,4 +32,4 @@ at 56 would split.
 
 Rounding a value up to a multiple of a power-of-two `A`: `(x + A - 1) & ~(A - 1)`.
 
-Sessions: [[2026-12-07 Data alignment & linebench]]
+Sessions: [[2026-12-07 Data alignment & linebench]], [[2026-12-13 Data alignment & linebench]]

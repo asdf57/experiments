@@ -575,3 +575,50 @@ Keep "truncated" in mind as well. We'll check later whether that's really what h
 The counting is right: 8 slots in a 64-byte line and 7 full slots in a 60-byte line, with 4 bytes left over. The conclusion skips something, though. The cache doesn't decide where values go. Your program does, and memory runs on continuously past the line boundary. An array of `uint64_t` starting at 0 puts element 7 at address 56. That address is aligned, so nothing prevents a value from sitting there, and it covers 56–63 whether the line is 60 bytes or 64.
 
 **Question:** Look at the 4 leftover bytes in the 60-byte case. What happens to the aligned slot that starts in them? Then state the condition on `L` and `S` that makes the leftover zero for every line, so no aligned slot ever starts in a gap like that.
+
+> [!example]- Tutor ran Bash: `{"command": "cd /home/archusr/dev/experiments; sed -n '/## Topics/,$p' vault/INDEX.md; ls vault/Sessions vault/Topics; ls sessions/2026-12-06-data-ali`
+> ```
+> ## Topics
+> 
+> - [[Topics/Cache line split|Cache line split]]: A load whose bytes span two cache lines needs both lines; it is slower and the effect is measurable with linebench
+> - [[Topics/Data alignment|Data alignment]]: An address is aligned for type T when it is a multiple of alignof(T); misaligned access is UB in C
+> - [[Topics/Pointer casts in C|Pointer casts in C]]: Cast the address, not the value - *(T*)&buf[i] or *(T*)(buf+i), never *(T*)buf[i]
+> - [[Topics/Strict aliasing|Strict aliasing]]: C lets you access an object only through its own type or a char type; use memcpy to reinterpret bytes
+> vault/Sessions:
+> 2026-12-07 Data alignment & linebench.md
+> 
+> vault/Topics:
+> Cache line split.md
+> Data alignment.md
+> Pointer casts in C.md
+> Strict aliasing.md
+> RUN.md
+> TRANSCRIPT.md
+> build
+> whiteboard.json
+> whiteboard.png
+> vault/Topics/Cache line split.md:24:Sessions: [[2026-12-07 Data alignment & linebench]]
+> vault/Topics/Pointer casts in C.md:17:Sessions: [[2026-12-07 Data alignment & linebench]]
+> vault/Topics/Strict aliasing.md:18:Sessions: [[2026-12-07 Data alignment & linebench]]
+> vault/Topics/Data alignment.md:34:Sessions: [[2026-12-07 Data alignment & linebench]]
+> 11:Session note: [[2026-12-07 Data alignment & linebench]]. Transcript: [[TRANSCRIPT]].
+> 47:embedded in [[2026-12-07 Data alignment & linebench]].
+> ```
+
+> [!example]- Tutor ran Write: `{"file_path": "/home/archusr/dev/experiments/vault/Sessions/2026-12-13 Data alignment & linebench.md", "content": "---\ndate: 2026-12-13\ntopic: Data `
+> ```
+> File created successfully at: /home/archusr/dev/experiments/vault/Sessions/2026-12-13 Data alignment & linebench.md (file state is current in your context — no need to Read it back)
+> ```
+
+> [!example]- Tutor ran Bash: `{"command": "python3 - <<'EOF'\nimport re\nnew=\"[[2026-12-13 Data alignment & linebench]]\"\ndef patch(p, old, add):\n    s=open(p).read(); assert ol`
+> ```
+> 11:Session notes: [[2026-12-13 Data alignment & linebench]] (latest), [[2026-12-07 Data alignment & linebench]]. Transcript: [[TRANSCRIPT]].
+> 56:- Counting whole slots: 64/8 = 8 and 60/8 = 7 with 4 bytes left over. The aligned slot that
+> ```
+
+**Export** · 2026-12-13 16:37:54
+
+- `/home/archusr/dev/experiments/vault/Sessions/2026-12-13 Data alignment & linebench.md`
+- `/home/archusr/dev/experiments/vault/Topics/Data alignment.md`
+- `/home/archusr/dev/experiments/vault/Topics/Cache line split.md`
+- `/home/archusr/dev/experiments/sessions/2026-12-06-data-alignment-linebench/RUN.md`

@@ -8,7 +8,7 @@ tags: [workspace]
 Working toward understanding why reading a `uint16_t` from an odd address (e.g.
 `*(uint16_t*)(buf + 5)`) needs care, using `linebench.c` as the experiment that measures what
 an unaligned load costs when it crosses a cache line.
-Session note: [[2026-12-07 Data alignment & linebench]]. Transcript: [[TRANSCRIPT]].
+Session notes: [[2026-12-13 Data alignment & linebench]] (latest), [[2026-12-07 Data alignment & linebench]]. Transcript: [[TRANSCRIPT]].
 
 The workspace contains only the session whiteboard (`whiteboard.png`, with its data in
 `whiteboard.json`), which is embedded in the session note. All code so far is outside the workspace:
@@ -44,7 +44,7 @@ slower, and why) is still to come.
 ## Whiteboard
 
 `whiteboard.png` is the session's whiteboard sketch, rendered from `whiteboard.json`. It is
-embedded in [[2026-12-07 Data alignment & linebench]].
+embedded in [[2026-12-13 Data alignment & linebench]] and [[2026-12-07 Data alignment & linebench]].
 
 ## Thought experiment so far (no code)
 
@@ -53,3 +53,6 @@ embedded in [[2026-12-07 Data alignment & linebench]].
 - With hypothetical 60-byte lines, the same 8-aligned value at 56 would cross into the next
   line at 60. That shows alignment only prevents splits when the line size is a multiple of
   the value size.
+- Counting whole slots: 64/8 = 8 and 60/8 = 7 with 4 bytes left over. The aligned slot that
+  starts at 56 still exists in memory and straddles the 60-byte boundary. (Pending: the learner
+  is still to state "L must be a multiple of S".)
