@@ -681,3 +681,15 @@ That depends on what you expected, and you ran it before writing down a predicti
 The number is printed in reverse byte order. That's because x86 is little-endian, which is a separate topic for later, so set the order aside and just look at which bytes are there.
 
 **Question:** Bytes 60–63 (`3c 3d 3e 3f`) are in the first cache line, and bytes 64–67 (`40 41 42 43`) are in the second. Are the second-line bytes in the printed value? So does the hardware cut a split value off, or does it do something else? And if nothing is lost, what's the actual downside of a split, the one linebench is built to measure?
+
+**You** · 2026-12-15 00:42:43
+
+No I meant it gets cut off in terms of performance. Not in terms of the literal value.mm
+
+**Tutor** · 2026-12-15 00:42:52
+
+Fair enough, I'll take "cut off" to mean "pays a performance penalty." Earlier you also said a value "cannot fit in the cache without getting truncated," which is a claim about the value itself. The run settles that: the value comes back whole, and the cost is all in performance.
+
+So for the 60-byte line, the aligned slot at 56 still exists, it straddles the boundary at 60, and every access to it pays the split penalty. You've now seen both cases: 64 with 8 never produces such a slot, and 60 with 8 does.
+
+**Question:** State the general condition on the line size `L` and the value size `S` that guarantees no `S`-aligned value ever straddles a line. You've ruled out "L ≥ S" and "L is a multiple of 2", so it has to be something that separates 64 from 60 when S = 8.
