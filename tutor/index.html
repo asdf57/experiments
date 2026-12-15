@@ -80,6 +80,23 @@
   .code .bar button { font-size: 11px; padding: 2px 8px; }
   .code .bar .run { background: var(--accent); color: var(--bg); border-color: var(--accent); }
   .code.runnable .bar { opacity: .85; }
+  /* inline cells: editable runnable blocks, output right under them */
+  .cell pre code[contenteditable] { outline: none; display: block; min-height: 1.45em; white-space: pre; }
+  .cell pre:focus-within { box-shadow: 0 0 0 1px var(--accent); }
+  .cell .lang { position: absolute; top: 4px; left: 8px; font-size: 10px; color: var(--muted); text-transform: uppercase;
+                letter-spacing: .06em; pointer-events: none; }
+  .cell pre { padding-top: 22px; }
+  .cell .bar .reset { display: none; } .cell.edited .bar .reset { display: inline-block; }
+  .cell .out { margin-top: 4px; border-left: 3px solid var(--accent); background: var(--panel); border-radius: 0 6px 6px 0; }
+  .cell .out:empty { display: none; }
+  .cell .out .meta { font-size: 11px; color: var(--muted); padding: 4px 10px 0; }
+  .cell .out .meta .bad { color: var(--err); }
+  .cell .out pre { background: none; padding: 4px 10px 8px; font-size: 12px; max-height: 360px; overflow: auto;
+                   white-space: pre-wrap; word-break: break-word; }
+  .cell.bad .out { border-left-color: var(--err); }
+  .cell .bar select { font-size: 11px; padding: 1px 4px; color: var(--text); background: var(--panel);
+                      border: 1px solid var(--line); border-radius: 6px; }
+  .msg.scratch .who { text-align: right; }
 
   details.card { max-width: 780px; margin: 0 auto 8px; border: 1px solid var(--line); border-radius: 8px;
                  font-size: 13px; background: var(--panel); }
@@ -215,7 +232,6 @@
 <script>
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const RUNNABLE = new Set(['sh', 'bash', 'shell', 'zsh', 'console']);
 let current = null, session = null, pollTimer = null, waitStart = null;
 
 async function api(path, body) {
@@ -227,12 +243,50 @@ async function api(path, body) {
 }
 
 // ---------- markdown (small on purpose: fences, tables, headings, lists, inline) ----------
-const codeBlocks = [];   // source text of rendered code blocks, for Run / Copy
+const codeBlocks = [];   // source text of rendered code blocks, for Copy
+// Inline cells: blocks in these languages are editable and run in place (Run or Ctrl+Enter); the output
+// shows under the block and goes to the tutor with your next message, like !cmd.
+const CELL_LANG = {sh: 'sh', bash: 'sh', shell: 'sh', zsh: 'sh', console: 'sh', python: 'python', py: 'python',
+                   python3: 'python', c: 'c', cpp: 'cpp', 'c++': 'cpp', cc: 'cpp', cxx: 'cpp', js: 'js',
+                   javascript: 'js', node: 'js', mjs: 'js', rust: 'rust', rs: 'rust', go: 'go', golang: 'go'};
+const CELL_NAMES = {sh: 'shell', python: 'python', c: 'C', cpp: 'C++', js: 'JavaScript', rust: 'Rust', go: 'Go'};
+const cellRuns = new Map();    // cell id -> latest run record (from the server)
+const cellEdits = new Map();   // cell id -> unsaved edited source, kept across repaints
+const cellsShown = new Set();  // cell ids already on screen in this paint
+const scratchPending = new Map();   // scratch cells not run yet: id -> {sid, lang}, so a repaint keeps them
+function hashId(str) {   // FNV-1a: a stable id for a block, so its runs find it again after a reload
+  let h = 0x811c9dc5;
+  for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 0x01000193);
+  return (h >>> 0).toString(36);
+}
+function cellOut(r) {
+  if (!r) return '';
+  if (r.running) return '<div class="meta">running…</div>';
+  const exit = r.code === 0 ? 'exit 0' : `<span class="bad">exit ${r.code}</span>`;
+  return `<div class="meta">output · ${exit}${r.ms != null ? ` · ${(r.ms / 1000).toFixed(1)}s` : ''}</div><pre>${esc(r.output || '(no output)')}</pre>`;
+}
+function cellHtml(id, lang, original, {scratch = false} = {}) {
+  cellsShown.add(id);
+  const r = cellRuns.get(id), src = cellEdits.get(id) ?? r?.src ?? original;
+  lang = r?.lang || lang;
+  codeBlocks.push(original);
+  const n = codeBlocks.length - 1;
+  const langUi = scratch
+    ? `<select class="cl" title="Language">${Object.entries(CELL_NAMES).map(([k, v]) => `<option value="${k}" ${k === lang ? 'selected' : ''}>${v}</option>`).join('')}</select>`
+    : '';
+  return `<div class="code cell runnable ${src !== original ? 'edited' : ''} ${r && r.code ? 'bad' : ''}" data-cell="${id}" data-lang="${lang}" data-code="${n}">` +
+    (scratch ? '' : `<span class="lang">${CELL_NAMES[lang]} · editable</span>`) +
+    `<div class="bar">${langUi}<button class="run" data-code="${n}" title="Run (Ctrl+Enter)">Run</button>` +
+    `<button class="reset" data-code="${n}" title="Back to the original">Reset</button>` +
+    `<button class="copy" data-code="${n}">Copy</button></div>` +
+    `<pre><code contenteditable="plaintext-only" spellcheck="false">${esc(src)}</code></pre>` +
+    `<div class="out">${cellOut(r)}</div></div>`;
+}
 function codeBlock(lang, code) {
+  const cl = CELL_LANG[lang];
+  if (cl) return cellHtml(hashId(cl + '\n' + code), cl, code);
   codeBlocks.push(code);
-  const run = RUNNABLE.has(lang);
-  return `<div class="code ${run ? 'runnable' : ''}"><div class="bar">` +
-    (run ? `<button class="run" data-code="${codeBlocks.length - 1}">Run</button>` : '') +
+  return `<div class="code"><div class="bar">` +
     `<button class="copy" data-code="${codeBlocks.length - 1}">Copy</button></div>` +
     `<pre><code>${esc(code)}</code></pre></div>`;
 }
@@ -289,7 +343,13 @@ function shellCard(r, open = false) {
 function renderMsg(m) {
   const who = {user: 'you', assistant: 'tutor', export: 'export to vault', error: 'error'};
   if (m.role === 'tool') return toolCard(JSON.parse(m.content));
-  if (m.role === 'shell') return shellCard(JSON.parse(m.content));
+  if (m.role === 'shell') {
+    const r = JSON.parse(m.content);
+    if (!r.cell) return shellCard(r);
+    if (cellsShown.has(r.cell)) return '';   // shown under its block
+    // a scratch cell (or a block no longer on screen): show it where it was first run
+    return `<div class="msg scratch"><div class="who">you · ${CELL_NAMES[r.lang] || r.lang} cell</div>${cellHtml(r.cell, r.lang, r.src, {scratch: true})}</div>`;
+  }
   return `<div class="msg ${m.role}"><div class="who">${who[m.role] || m.role}</div>
     <div class="bubble">${m.role === 'error' ? esc(m.content) : md(m.content)}</div></div>`;
 }
@@ -390,8 +450,9 @@ async function open(id) {
       <aside id="map"></aside></div>
     <form id="compose"><div class="inner">
       <textarea id="input" rows="1" placeholder="Answer…  (!cmd runs a shell command)"></textarea>
+      <button type="button" id="newcell" title="Add a scratch code cell to the chat (runs in the session directory)">+ Code</button>
       <button class="primary" id="send">Send</button></div>
-      <div class="hint">Enter to send · Shift+Enter for a newline · start with ! to run a command in the session directory</div></form>`;
+      <div class="hint">Enter to send · Shift+Enter for a newline · start with ! to run a command · code blocks are editable: Ctrl+Enter runs them in place</div></form>`;
   paint(s);
   $('#compose').onsubmit = e => { e.preventDefault(); send(); };
   const input = $('#input');
@@ -402,6 +463,9 @@ async function open(id) {
   };
   $('#export').onclick = () => run('/api/sessions/' + id + '/export', {});
   $('#chat').onclick = onCodeButton;
+  $('#chat').oninput = onCellInput;
+  $('#chat').onkeydown = onCellKey;
+  $('#newcell').onclick = newScratchCell;
   initBoard(id);
   loadList();
 }
@@ -411,7 +475,12 @@ function paint(s) {
   const chat = $('#chat');
   const atBottom = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 80;
   codeBlocks.length = 0;
+  cellsShown.clear();
+  cellRuns.clear();
+  for (const m of s.messages) if (m.role === 'shell') { const r = JSON.parse(m.content); if (r.cell) cellRuns.set(r.cell, r); }
+  for (const k of scratchPending.keys()) if (cellRuns.has(k)) scratchPending.delete(k);
   chat.innerHTML = s.messages.map(renderMsg).join('') +
+    [...scratchPending].filter(([, p]) => p.sid === s.id).map(([k, p]) => scratchMsg(k, p.lang)).join('') +
     (s.busy ? `<div class="msg"><div class="who">tutor</div><div class="bubble thinking" id="wait">thinking…</div></div>` : '') ||
     '<div id="empty">No messages yet.</div>';
   $('#map').innerHTML = renderMap(s.state);
@@ -1189,15 +1258,74 @@ async function initBoard(id) {
 function onCodeButton(e) {
   const b = e.target.closest('button[data-code]');
   if (!b) return;
-  const code = codeBlocks[+b.dataset.code];
+  const cell = b.closest('.cell'), code = cell ? cellSource(cell) : codeBlocks[+b.dataset.code];
   if (b.classList.contains('copy')) {
     navigator.clipboard?.writeText(code);
     b.textContent = 'Copied'; setTimeout(() => b.textContent = 'Copy', 1200);
-  } else {
-    // strip "$ " prompts from console-style blocks
-    const cmd = code.split('\n').map(l => l.replace(/^\$ /, '')).join('\n').trim();
-    shell(cmd);
+  } else if (b.classList.contains('reset')) {
+    const orig = codeBlocks[+b.dataset.code];
+    cell.querySelector('pre code').textContent = orig;
+    cellEdits.set(cell.dataset.cell, orig);
+    cell.classList.remove('edited');
+  } else if (cell) runCell(cell);
+}
+function cellSource(cell) { return cell.querySelector('pre code').innerText.replace(/\n$/, ''); }
+function onCellInput(e) {
+  const cell = e.target.closest('.cell');
+  if (!cell) return;
+  if (e.target.matches('select.cl')) {
+    cell.dataset.lang = lastScratchLang = e.target.value;
+    const p = scratchPending.get(cell.dataset.cell);
+    if (p) p.lang = e.target.value;
+    return;
   }
+  const src = cellSource(cell);
+  cellEdits.set(cell.dataset.cell, src);
+  cell.classList.toggle('edited', src !== codeBlocks[+cell.dataset.code]);
+}
+function onCellKey(e) {
+  const cell = e.target.closest?.('.cell');
+  if (!cell || !e.target.matches('pre code')) return;
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); runCell(cell); }
+  else if (e.key === 'Tab' && !e.shiftKey) { e.preventDefault(); document.execCommand('insertText', false, '    '); }
+  else if (e.key === 'Escape') e.target.blur();
+}
+async function runCell(cell) {
+  const id = current, cid = cell.dataset.cell, lang = cell.dataset.lang, src = cellSource(cell);
+  if (!src.trim() || cell.dataset.running) return;
+  cell.dataset.running = '1';
+  const out = cell.querySelector('.out'), btn = cell.querySelector('.run');
+  out.innerHTML = cellOut({running: true});
+  btn.disabled = true;
+  const t0 = performance.now();
+  let r;
+  try { r = await api(`/api/sessions/${id}/exec`, {lang, src, cell: cid}); }
+  catch (e) { r = {output: String(e.message || e), code: -1}; }
+  r.ms = performance.now() - t0;
+  delete cell.dataset.running;
+  btn.disabled = false;
+  if (r.cell) cellRuns.set(cid, r);
+  if (current !== id) return;
+  // update every copy of this cell in place: no repaint, so other edits and the scroll position stay
+  document.querySelectorAll(`.cell[data-cell="${cid}"]`).forEach(c => {
+    c.querySelector('.out').innerHTML = cellOut(r);
+    c.classList.toggle('bad', r.code !== 0);
+  });
+}
+let lastScratchLang = 'python';
+const scratchMsg = (id, lang) => `<div class="msg scratch"><div class="who">you · scratch cell</div>${cellHtml(id, lang, '', {scratch: true})}</div>`;
+function newScratchCell() {
+  if (!current) return;
+  const id = 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  $('#empty')?.remove();
+  const wait = $('#wait')?.closest('.msg');
+  scratchPending.set(id, {sid: current, lang: lastScratchLang});
+  const html = scratchMsg(id, lastScratchLang);
+  wait ? wait.insertAdjacentHTML('beforebegin', html) : $('#chat').insertAdjacentHTML('beforeend', html);
+  const cell = $(`.cell[data-cell="${id}"]`);
+  const chat = $('#chat');
+  chat.scrollTop = chat.scrollHeight;
+  cell.querySelector('pre code').focus();
 }
 
 $('#new').onclick = () => { $('#newform').reset(); $('#dlg').showModal(); };

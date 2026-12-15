@@ -242,20 +242,70 @@ def with_shell_context(conn, sid, text):
         (sid, last))]
     if not runs:
         return text
-    ctx = "\n\n".join(f"$ {r['cmd']}\n{r['output']}(exit {r['code']})" for r in runs)
-    return f"[Commands I ran in the session's directory since your last reply:]\n```\n{ctx}\n```\n\n{text}"
+    def one(r):
+        if "src" not in r:
+            return f"```\n$ {r['cmd']}\n{r['output']}(exit {r['code']})\n```"
+        return (f"```{r['lang']}\n{r['src'].rstrip()}\n```\noutput (exit {r['code']}):\n"
+                f"```\n{r['output'].rstrip() or '(no output)'}\n```")
+    ctx = "\n\n".join(one(r) for r in runs)
+    return f"[Code I ran in the session's directory since your last reply (commands and inline cells):]\n{ctx}\n\n{text}"
+
+
+def run_proc(argv, cwd, timeout=120):
+    """(combined output, exit code); stdout and stderr interleaved as the program wrote them."""
+    try:
+        p = subprocess.run(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, timeout=timeout)
+        out, code = p.stdout.decode(errors="replace"), p.returncode
+    except subprocess.TimeoutExpired as e:
+        out, code = (e.stdout or b"").decode(errors="replace") + f"\n[killed after {timeout}s]\n", -9
+    except OSError as e:
+        out, code = f"[could not start {argv[0]}: {e}]\n", -1
+    if len(out) > 20000:
+        out = out[:10000] + "\n[... truncated ...]\n" + out[-10000:]
+    return out, code
 
 
 def run_shell(sess, cmd):
-    try:
-        p = subprocess.run(["bash", "-lc", cmd], cwd=sess["cwd"] or ROOT, stdin=subprocess.DEVNULL,
-                           capture_output=True, text=True, timeout=120)
-        out, code = p.stdout + p.stderr, p.returncode
-    except subprocess.TimeoutExpired as e:
-        out, code = (e.stdout or b"").decode(errors="replace") + "\n[killed after 120s]\n", -9
-    if len(out) > 20000:
-        out = out[:10000] + "\n[... truncated ...]\n" + out[-10000:]
+    out, code = run_proc(["bash", "-lc", cmd], sess["cwd"] or ROOT)
     return {"cmd": cmd, "output": out, "code": code}
+
+
+# Inline code cells: a fenced block in the chat (or a scratch cell) run in place.
+# Source goes to <workspace>/build/cells/cell-<id>.<ext> (build/ is git-ignored); it runs with the
+# session's cwd, like !cmd, so relative paths mean the same thing as in the tutor's own commands.
+CELL_LANGS = {   # lang: (extension, compile argv or None, run argv); {src} and {bin} are filled in
+    "python": (".py", None, ["python3", "-u", "{src}"]),
+    "c":      (".c", ["cc", "-std=gnu17", "-O1", "-g", "-Wall", "-Wextra", "-o", "{bin}", "{src}", "-lm"], ["{bin}"]),
+    "cpp":    (".cpp", ["c++", "-std=c++20", "-O1", "-g", "-Wall", "-Wextra", "-o", "{bin}", "{src}"], ["{bin}"]),
+    "js":     (".mjs", None, ["node", "{src}"]),
+    "rust":   (".rs", ["rustc", "--edition", "2021", "-g", "-o", "{bin}", "{src}"], ["{bin}"]),
+    "go":     (".go", None, ["go", "run", "{src}"]),
+}
+
+
+def run_cell(sess, lang, src, cell):
+    cell = re.sub(r"[^\w-]", "", cell)[:40] or "scratch"
+    if lang == "sh":
+        cmd = "\n".join(re.sub(r"^\$ ", "", l) for l in src.split("\n")).strip()
+        out, code = run_proc(["bash", "-lc", cmd], sess["cwd"] or ROOT)
+    else:
+        ext, build, runv = CELL_LANGS[lang]
+        base = Path(sess["workspace"] or sess["cwd"] or ROOT) / "build" / "cells"
+        base.mkdir(parents=True, exist_ok=True)
+        path, binp = base / f"cell-{cell}{ext}", base / f"cell-{cell}"
+        path.write_text(src if src.endswith("\n") else src + "\n")
+        fill = lambda argv: [a.format(src=path, bin=binp) for a in argv]
+        out, code = "", 0
+        if build:
+            out, code = run_proc(fill(build), sess["cwd"] or ROOT, timeout=90)
+            if code:
+                out = f"[compile failed]\n{out}"
+        if not code:
+            ran, code = run_proc(fill(runv), sess["cwd"] or ROOT)
+            out += ran
+    label = src.strip().split("\n")[0][:80] if lang == "sh" else f"{lang} cell"
+    return {"cmd": label, "lang": lang, "src": src, "cell": cell, "output": out, "code": code}
 
 
 git_lock = threading.Lock()
@@ -308,7 +358,12 @@ def write_transcript(conn, sid):
         if m["role"] in ("tool", "shell"):
             r = json.loads(m["content"])
             head = (f"Tutor ran {r['name']}: `{json.dumps(r['input'])[:150]}`" if m["role"] == "tool"
+                    else f"You ran a {r['lang']} cell (exit {r['code']})" if r.get("src") and r["lang"] != "sh"
                     else f"You ran `{r['cmd']}` (exit {r['code']})")
+            if m["role"] == "shell" and r.get("src") and r["lang"] != "sh":
+                src = r["src"].rstrip().replace("```", "ʼʼʼ")
+                out.append(f"> [!example]- {head}\n" + "\n".join("> " + l for l in f"```{r['lang']}\n{src}\n```".split("\n")) + "\n")
+                head = "Output"
             body = (r.get("output") or "").rstrip().replace("```", "ʼʼʼ")
             out.append(f"> [!example]- {head}\n" + "\n".join("> " + l for l in f"```\n{body}\n```".split("\n")) + "\n")
         else:
@@ -594,6 +649,20 @@ class Handler(BaseHTTPRequestHandler):
                 conn.commit()
                 record(sid, f"ran {cmd[:60]}")
                 return self.send(200, run)
+            if parts[3] == "exec":
+                body = self.body()
+                lang, src = body.get("lang"), body.get("src") or ""
+                if lang != "sh" and lang not in CELL_LANGS:
+                    return self.send(400, {"error": f"can't run {lang!r} cells"})
+                if not src.strip():
+                    return self.send(400, {"error": "empty cell"})
+                run = run_cell(sess, lang, src, str(body.get("cell") or ""))
+                cur = conn.execute("INSERT INTO messages(session_id, role, content) VALUES (?,?,?)",
+                                   (sid, "shell", json.dumps(run)))
+                conn.execute("UPDATE sessions SET updated=CURRENT_TIMESTAMP WHERE id=?", (sid,))
+                conn.commit()
+                record(sid, f"ran {run['cmd'][:60]}")
+                return self.send(200, run | {"id": cur.lastrowid})
         self.send(404, {"error": "not found"})
 
     def log_message(self, fmt, *args):
