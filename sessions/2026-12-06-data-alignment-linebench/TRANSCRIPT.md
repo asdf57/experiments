@@ -2,7 +2,7 @@
 title: "Data alignment & linebench"
 tags: [transcript]
 created: 2026-12-07 03:28:38
-state: {"topic": "Data alignment (and why linebench exists)", "focus": "cache lines & why splits happen", "skills": [{"name": "what \"aligned\" means", "level": 3}, {"name": "what the C standard says", "level": 1}, {"name": "what hardware does (traps vs. ok)", "level": 1}, {"name": "cache lines & why splits happen", "level": 2}, {"name": "the cost of a split (linebench)", "level": null}, {"name": "safe unaligned reads (memcpy)", "level": null}, {"name": "linebench mechanics", "level": null}]}
+state: {"topic": "Data alignment (and why linebench exists)", "focus": "cache lines & why splits happen", "skills": [{"name": "what \"aligned\" means", "level": 3}, {"name": "what the C standard says", "level": 1}, {"name": "what hardware does (traps vs. ok)", "level": 1}, {"name": "cache lines & why splits happen", "level": 3}, {"name": "the cost of a split (linebench)", "level": null}, {"name": "safe unaligned reads (memcpy)", "level": null}, {"name": "linebench mechanics", "level": null}]}
 ---
 
 # Data alignment & linebench
@@ -693,3 +693,15 @@ Fair enough, I'll take "cut off" to mean "pays a performance penalty." Earlier y
 So for the 60-byte line, the aligned slot at 56 still exists, it straddles the boundary at 60, and every access to it pays the split penalty. You've now seen both cases: 64 with 8 never produces such a slot, and 60 with 8 does.
 
 **Question:** State the general condition on the line size `L` and the value size `S` that guarantees no `S`-aligned value ever straddles a line. You've ruled out "L ≥ S" and "L is a multiple of 2", so it has to be something that separates 64 from 60 when S = 8.
+
+**You** · 2026-12-15 00:44:17
+
+L is a multiple of S... That has to be it
+
+**Tutor** · 2026-12-15 00:44:26
+
+Yes, `L` has to be a multiple of `S`. Then the line divides into exactly L/S aligned slots with nothing left over, so no aligned slot can start in a leftover gap. It took several hints to get there, so this counts as "with help" for now. I'll check it again later without warning.
+
+The rule has to hold for one line size and several value sizes at the same time. Real CPUs use 64-byte lines for `uint16_t`, `uint32_t`, `uint64_t` and 16-byte SIMD values all at once.
+
+**Question:** Why does 64 satisfy "L is a multiple of S" for S = 2, 4, 8 and 16 at the same time? What property do all five numbers share that makes it work? Give one value size where a 64-byte line would *not* guarantee this, and show an aligned address where it splits.
