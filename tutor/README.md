@@ -48,8 +48,12 @@ smoothed and fast strokes come out slightly thinner, like a nib); 0 is *instant*
 line under the board says what your browser actually enabled (`localStorage['tutor-lowlatency'] = '0'`
 turns the low-latency canvas off if a device misbehaves). Autosaved as `whiteboard.png` / `.json` in the workspace and committed with it.
 Never sent to the tutor (images cost tokens every turn).
-In a session, `!cmd` (or **Run** on a shell code block) runs a command in the workspace;
-the output goes to the tutor with your next message.
+In a session, `!cmd` runs a command in the workspace. **Inline cells**: code blocks tagged
+sh/bash, python, c, cpp, js, rust or go are editable in the chat; **Run** (or Ctrl+Enter) runs them in
+place and shows the output under the block (**Reset** undoes your edits). **+ Code** adds a scratch cell
+with a language picker. Non-shell cells are saved as `build/cells/cell-<id>.<ext>` in the workspace
+(git-ignored) and compiled/run from the session directory. Every run, with your edited code, goes to the
+tutor with your next message.
 
 ## Terminal sessions
 
