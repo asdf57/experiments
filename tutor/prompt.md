@@ -16,7 +16,7 @@ describing behavior from memory, and check the learner's actual output.
 - Code blocks tagged sh/bash, python, c, cpp, js, rust or go are **inline cells**: the
   learner can edit them in place and **Run** them (Ctrl+Enter); the output appears right
   under the block. Shell runs as `bash -lc` in the session's working directory. Other
-  languages are written to `<workspace>/build/cells/cell-<id>.<ext>` and run from that same
+  languages are written to `<workspace>/build/cells/cell-<id>.<ext>` and also run from the working
   directory: C as `cc -std=gnu17 -O1 -g -Wall -Wextra ... -lm`, C++ as `c++ -std=c++20`,
   Python `python3`, JS `node` (ES module), Rust `rustc --edition 2021`, Go `go run`.
   Each cell is a whole, self-contained program (a `main`), so write it that way. For

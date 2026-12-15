@@ -69,4 +69,12 @@ gcc -O2 -Wall -o build/splitread splitread.c
 ./build/splitread
 ```
 
-Learner's prediction and the result: to be filled in after the run.
+Observed (2026-12-14): the learner ran it without making a prediction first.
+
+```
+bytes 60..67 in memory: 3c 3d 3e 3f 40 41 42 43
+uint64_t read from offset 60: 0x434241403f3e3d3c
+```
+
+All 8 bytes come back, including 0x40–0x43 from the second line, so nothing is cut off. The
+bytes print in reverse order because x86 is little-endian, which is a separate topic.

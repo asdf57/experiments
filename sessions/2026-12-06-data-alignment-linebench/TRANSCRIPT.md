@@ -664,3 +664,20 @@ printf("0x%016llx\n", v);
 > bytes 60..67 in memory: 3c 3d 3e 3f 40 41 42 43
 > uint64_t read from offset 60: 0x434241403f3e3d3c
 > ```
+
+**You** · 2026-12-15 00:42:08
+
+Isn't it the number we expected?
+
+> [!example]- Tutor ran Bash: `{"command": "python3 - <<'EOF'\np=\"RUN.md\"\ns=open(p).read()\nold=\"Learner's prediction and the result: to be filled in after the run.\\n\"\nassert`
+> ```
+> (Bash completed with no output)
+> ```
+
+**Tutor** · 2026-12-15 00:42:18
+
+That depends on what you expected, and you ran it before writing down a prediction. Your last message said a value crossing the boundary "gets cut off". Let's check that claim against the output.
+
+The number is printed in reverse byte order. That's because x86 is little-endian, which is a separate topic for later, so set the order aside and just look at which bytes are there.
+
+**Question:** Bytes 60–63 (`3c 3d 3e 3f`) are in the first cache line, and bytes 64–67 (`40 41 42 43`) are in the second. Are the second-line bytes in the printed value? So does the hardware cut a split value off, or does it do something else? And if nothing is lost, what's the actual downside of a split, the one linebench is built to measure?
