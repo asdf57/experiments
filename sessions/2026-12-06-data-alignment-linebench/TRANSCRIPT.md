@@ -622,3 +622,33 @@ The counting is right: 8 slots in a 64-byte line and 7 full slots in a 60-byte l
 - `/home/archusr/dev/experiments/vault/Topics/Data alignment.md`
 - `/home/archusr/dev/experiments/vault/Topics/Cache line split.md`
 - `/home/archusr/dev/experiments/sessions/2026-12-06-data-alignment-linebench/RUN.md`
+
+**You** · 2026-12-15 00:38:41
+
+What do you mean what happens to it? It gets cut off...
+
+> [!example]- Tutor ran Write: `{"file_path": "/home/archusr/dev/experiments/sessions/2026-12-06-data-alignment-linebench/splitread.c", "content": "/* splitread.c: read a uint64_t th`
+> ```
+> File created successfully at: /home/archusr/dev/experiments/sessions/2026-12-06-data-alignment-linebench/splitread.c (file state is current in your context — no need to Read it back)
+> ```
+
+> [!example]- Tutor ran Bash: `{"command": "mkdir -p build && gcc -O2 -Wall -o build/splitread splitread.c && echo built && python3 - <<'EOF'\np=\"RUN.md\"\ns=open(p).read()\ns=s.re`
+> ```
+> built
+> ```
+
+**Tutor** · 2026-12-15 00:38:58
+
+Let's test "cut off" directly instead of arguing about it. I wrote `splitread.c` in your workspace. It sets up two 64-byte cache lines, puts the value `i` in each byte at offset `i`, and then reads a `uint64_t` starting at offset **60**. That read covers bytes 60–67, so it crosses the line boundary at 64.
+
+```c
+for (int i = 0; i < 128; i++) buf[i] = i;
+memcpy(&v, buf + 60, sizeof v);   /* bytes 60..67 */
+printf("0x%016llx\n", v);
+```
+
+**Question:** Before you run it, predict what gets printed. If the value is "cut off" at the line boundary, which bytes would be missing or zero, and what would the number look like? Then run it and compare:
+
+```sh
+./build/splitread
+```

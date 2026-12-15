@@ -10,7 +10,7 @@ Working toward understanding why reading a `uint16_t` from an odd address (e.g.
 an unaligned load costs when it crosses a cache line.
 Session notes: [[2026-12-13 Data alignment & linebench]] (latest), [[2026-12-07 Data alignment & linebench]]. Transcript: [[TRANSCRIPT]].
 
-The workspace contains only the session whiteboard (`whiteboard.png`, with its data in
+The workspace contains `splitread.c` (below) and the session whiteboard (`whiteboard.png`, with its data in
 `whiteboard.json`), which is embedded in the session note. All code so far is outside the workspace:
 
 - `~/dev/mofs/experiments/alignment/linebench.c` is the benchmark under study.
@@ -56,3 +56,17 @@ embedded in [[2026-12-13 Data alignment & linebench]] and [[2026-12-07 Data alig
 - Counting whole slots: 64/8 = 8 and 60/8 = 7 with 4 bytes left over. The aligned slot that
   starts at 56 still exists in memory and straddles the 60-byte boundary. (Pending: the learner
   is still to state "L must be a multiple of S".)
+
+## splitread.c
+
+This tests the idea that a value crossing a cache line gets "cut off". It fills two 64-byte
+lines so that the byte at offset i holds the value i. Then it reads a `uint64_t` from offset
+60, which covers bytes 60–67 and straddles the line boundary at 64.
+
+```sh
+mkdir -p build
+gcc -O2 -Wall -o build/splitread splitread.c
+./build/splitread
+```
+
+Learner's prediction and the result: to be filled in after the run.
