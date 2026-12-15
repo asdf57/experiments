@@ -652,3 +652,9 @@ printf("0x%016llx\n", v);
 ```sh
 ./build/splitread
 ```
+
+> [!example]- You ran `./build/splitread` (exit 0)
+> ```
+> bytes 60..67 in memory: 3c 3d 3e 3f 40 41 42 43
+> uint64_t read from offset 60: 0x434241403f3e3d3c
+> ```
