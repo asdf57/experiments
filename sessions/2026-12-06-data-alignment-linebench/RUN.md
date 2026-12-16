@@ -78,3 +78,16 @@ uint64_t read from offset 60: 0x434241403f3e3d3c
 
 All 8 bytes come back, including 0x40–0x43 from the second line, so nothing is cut off. The
 bytes print in reverse order because x86 is little-endian, which is a separate topic.
+
+## padding.c
+
+This shows the padding a compiler inserts so that every struct member is aligned. It prints
+`offsetof`, `sizeof` and `alignof` for `struct s { uint8_t c; uint64_t x; }`.
+
+```sh
+mkdir -p build
+gcc -O2 -Wall -o build/padding padding.c
+./build/padding
+```
+
+Learner's prediction and the result: to be filled in after the run.

@@ -726,3 +726,29 @@ struct s *p = aligned_alloc(64, 64);   /* p sits at the start of a cache line */
 ```
 
 **Question:** Which byte offsets of the line does `p->c` occupy, and which does `p->x` occupy? What's in the bytes between them? And if you removed `c` from the struct entirely, would `x` end up in a different line or be more likely to split? Explain using the "address alone decides" rule.
+
+**You** · 2026-12-16 13:01:19
+
+Wait so does that mean there's padding or something? How can the byte be at offset 0 and the qword at offset 8?
+
+> [!example]- Tutor ran Write: `{"file_path": "/home/archusr/dev/experiments/sessions/2026-12-06-data-alignment-linebench/padding.c", "content": "/* padding.c: where does the compile`
+> ```
+> File created successfully at: /home/archusr/dev/experiments/sessions/2026-12-06-data-alignment-linebench/padding.c (file state is current in your context — no need to Read it back)
+> ```
+
+> [!example]- Tutor ran Bash: `{"command": "gcc -O2 -Wall -o build/padding padding.c && echo built && cat >> RUN.md <<'EOF'\n\n## padding.c\n\nThis shows the padding a compiler inse`
+> ```
+> built
+> ```
+
+**Tutor** · 2026-12-16 13:01:31
+
+Yes, there's padding. You can work out why from the alignment rule you already know. `c` takes 1 byte at offset 0, so the next free byte is offset 1.
+
+I wrote `padding.c` in your workspace. It prints where the compiler actually puts `c` and `x`, and how big the whole struct is. Predict the results before you run it this time.
+
+**Question:** If `x` were placed at offset 1, would it be aligned for a `uint64_t`? If not, what's the first offset where it can go, and what ends up in the bytes between `c` and `x`? Using that, predict all four numbers the program prints (`offsetof(c)`, `offsetof(x)`, `sizeof`, `alignof`), and then run it:
+
+```sh
+./build/padding
+```
