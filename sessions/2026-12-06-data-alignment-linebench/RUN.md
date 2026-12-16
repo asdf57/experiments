@@ -91,4 +91,23 @@ gcc -O2 -Wall -o build/padding padding.c
 ./build/padding
 ```
 
-Learner's prediction and the result: to be filled in after the run.
+Observed (2026-12-16): the learner ran it without making a prediction first.
+
+```
+offsetof(c) = 0
+offsetof(x) = 8
+sizeof(struct s) = 16
+alignof(struct s) = 8
+--- packed ---
+offsetof(c) = 0
+offsetof(x) = 1
+sizeof(struct p) = 9
+alignof(struct p) = 1
+```
+
+In the normal struct, 7 padding bytes (1–7) put `x` at the aligned offset 8. In the packed
+struct, `x` sits at offset 1, which is misaligned, and the compiler knows it and generates safe
+code to access it.
+
+Note: `uint8_t *buf = ...; uint16_t v = *(uint16_t*)(buf + 5);` was an illustrative fragment
+from the chat, not a compilable program, so running it as a cell fails as expected.

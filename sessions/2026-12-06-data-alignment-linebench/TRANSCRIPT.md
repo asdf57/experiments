@@ -868,3 +868,32 @@ Then: in `*(uint16_t*)(buf + 5)`, who chose the address `buf + 5`, you or the co
 > sizeof(struct p) = 9
 > alignof(struct p) = 1
 > ```
+
+**You** · 2026-12-16 23:31:01
+
+Mmm let's start from the top please
+
+> [!example]- Tutor ran Bash: `{"command": "python3 - <<'EOF'\np=\"RUN.md\"; s=open(p).read()\nold=\"Learner's prediction and the result: to be filled in after the run.\\n\"\ni=s.rf`
+> ```
+> (Bash completed with no output)
+> ```
+
+**Tutor** · 2026-12-16 23:31:20
+
+First, that `c` cell failing was my fault. I put `...` in it as a placeholder, so it was never meant to compile, but the UI gave it a Run button anyway. The `padding` run worked, and we'll use its output below.
+
+Here's the whole story so far in one place, from the top:
+
+**1. The question you started with.** Why is `uint16_t v = *(uint16_t*)(buf + 5);` a problem?
+
+**2. What "aligned" means.** An address is aligned for `T` when it's a multiple of `sizeof(T)`. You can do this one yourself now: 12 is aligned for a `uint32_t`, 56 for a `uint64_t`, and 0x1005 isn't aligned for a `uint32_t`.
+
+**3. Why hardware likes aligned addresses.** Memory moves in 64-byte cache lines. Aligned slots tile a line exactly when the line size is a multiple of the value size (you derived that), and 64 is a multiple of 2, 4, 8 and 16, so aligned values never straddle two lines. A misaligned value can straddle. As `splitread` showed, it still comes back whole, but the CPU has to read two lines, and that's slower. linebench measures how much slower.
+
+**4. Who keeps things aligned.** For data the compiler lays out, the compiler does, by inserting padding. Your `padding` run showed it: `x` at offset 8, with 7 padding bytes after `c`. With `packed`, `x` is at offset 1, and the compiler *knows* it's misaligned, so it generates safe code.
+
+**5. Why the original line is a problem.** You chose `buf + 5` yourself, not the compiler. The cast `(uint16_t*)` promises the compiler "this is a properly aligned `uint16_t`", and that promise is false. In C that's undefined behaviour, and on some CPUs it traps.
+
+**Still to come:** the safe way to do that read (`memcpy`), then running linebench and reading its buffer setup, which is the code you first asked about.
+
+**Question:** In your own words, using the `padding` output, why did the compiler put `x` at offset 8 and not at offset 1? Then explain what's different about `*(uint16_t*)(buf + 5)` that the compiler can't fix for you the same way.
