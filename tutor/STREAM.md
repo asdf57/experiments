@@ -82,8 +82,21 @@ lost. Rebuilding the context per turn keeps it small and focused for months of u
 cost of possibly not loading something relevant; the branch index, the `recall` command
 and the visible "recalled" line exist to catch that.
 
+## Review (Anki-style)
+
+A branch joins the review schedule once the librarian records something the learner showed
+they understand (first review a day later). **Review** opens a focused dialog, separate from
+the stream: one recall question at a time, written from the branch's notes (aimed at a
+misconception they corrected, never repeating the last 4 questions). The learner answers from
+memory, gets 2-4 sentences of feedback and a suggested grade, and confirms a grade
+(again / hard / good / easy, keys 1-4). Interval × 0.4 / 1.3 / 2.5 / 3.5, capped at a year;
+reviewing early counts for less. Each review is logged (`reviews` table) and leaves a one-line
+collapsed card in the stream, so retention can be measured over weeks.
+
+In the stream the tutor does not quiz on due material; it only asks for a one-line recall when
+the current question builds on an earlier branch, and grades that in `<state>` too.
+
 ## Not in v1
 
 Embeddings (word overlap first; add a local embedding model when there are hundreds of
-branches), the question-review queue (the next step from the first report), a canvas
-view of the tree, teach mode.
+branches), a canvas view of the tree, teach mode.

@@ -43,7 +43,9 @@ After each turn a cheap background call (Haiku, no tools) updates that branch's 
 we left off", insights, open questions and corrected misconceptions, mirrored to
 `vault/Branches/`. Click a branch chip to filter to that branch, continue it next, or move the turn;
 the right panel is the branch tree (**Continue**, ✓ resolve) and the skills of the selected branch;
-**⑂ New** forces a new branch. `server.py import-session <id>` copies an old session into the
+**⑂ New** forces a new branch. **Review** (Anki-style): branches you've shown understanding in are
+scheduled; the Review dialog asks one recall question at a time, outside the stream, checks your
+answer and suggests a grade you confirm (again / hard / good / easy, keys 1-4). `server.py import-session <id>` copies an old session into the
 stream, split into branches by one Claude call (done for "Data alignment & linebench"). Old
 sessions still work as before under "Earlier sessions".
 

@@ -897,3 +897,16 @@ Here's the whole story so far in one place, from the top:
 **Still to come:** the safe way to do that read (`memcpy`), then running linebench and reading its buffer setup, which is the code you first asked about.
 
 **Question:** In your own words, using the `padding` output, why did the compiler put `x` at offset 8 and not at offset 1? Then explain what's different about `*(uint16_t*)(buf + 5)` that the compiler can't fix for you the same way.
+
+**You** · 2026-12-16 23:52:18
+
+Let's start from the top
+
+**Tutor** · 2026-12-16 23:52:25
+
+You've asked to start from the top a couple of times now, and the last summary obviously didn't do what you wanted, so I'd rather ask than guess again. Which of these do you mean?
+
+1. **Start the session over from scratch.** Fresh diagnostic questions, no assumptions about what we've covered.
+2. **Go back to the very first thing you asked about.** The linebench buffer setup (`NLINES * l1d_line_sz + l1d_line_sz`, `aligned_alloc(4096, …)`, and so on), now that we have the alignment background.
+3. **Explain it straight through.** One plain walkthrough of alignment from first principles, with no questions until the end, so you can see the whole picture at once.
+4. **Something else.** Tell me what.
