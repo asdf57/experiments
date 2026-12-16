@@ -2,7 +2,7 @@
 title: "Data alignment & linebench"
 tags: [transcript]
 created: 2026-12-07 03:28:38
-state: {"topic": "Data alignment (and why linebench exists)", "focus": "cache lines & why splits happen", "skills": [{"name": "what \"aligned\" means", "level": 3}, {"name": "what the C standard says", "level": 1}, {"name": "what hardware does (traps vs. ok)", "level": 1}, {"name": "cache lines & why splits happen", "level": 3}, {"name": "the cost of a split (linebench)", "level": null}, {"name": "safe unaligned reads (memcpy)", "level": null}, {"name": "linebench mechanics", "level": null}]}
+state: {"topic": "Data alignment (and why linebench exists)", "focus": "cache lines & why splits happen", "skills": [{"name": "what \"aligned\" means", "level": 3}, {"name": "what the C standard says", "level": 1}, {"name": "what hardware does (traps vs. ok)", "level": 1}, {"name": "cache lines & why splits happen", "level": 2}, {"name": "the cost of a split (linebench)", "level": null}, {"name": "safe unaligned reads (memcpy)", "level": null}, {"name": "linebench mechanics", "level": null}]}
 ---
 
 # Data alignment & linebench
@@ -705,3 +705,24 @@ Yes, `L` has to be a multiple of `S`. Then the line divides into exactly L/S ali
 The rule has to hold for one line size and several value sizes at the same time. Real CPUs use 64-byte lines for `uint16_t`, `uint32_t`, `uint64_t` and 16-byte SIMD values all at once.
 
 **Question:** Why does 64 satisfy "L is a multiple of S" for S = 2, 4, 8 and 16 at the same time? What property do all five numbers share that makes it work? Give one value size where a 64-byte line would *not* guarantee this, and show an aligned address where it splits.
+
+**You** · 2026-12-16 12:59:38
+
+Isn't that not the full picture though? Yes L must be a multiple of S but what if other data is in the cache line already? Say we have a byte stored already but it's aligned to a qword so it's 64 bytes???
+
+**Tutor** · 2026-12-16 12:59:50
+
+Two things are mixed together here.
+
+**A qword is 8 bytes, not 64.** If a byte is followed by a qword-aligned value, the compiler leaves at most 7 bytes of padding so the next value starts at the next multiple of 8. Nothing gets stretched to 64 bytes.
+
+**A cache line isn't a container that values get placed into.** It's a copy of a fixed range of memory. Line *k* always holds the 64 bytes at addresses 64k through 64k+63, whatever those bytes contain. So the address alone decides which line a byte is in and at what offset. Data that's "already there" doesn't move anything along.
+
+Here's a concrete case:
+
+```c
+struct s { uint8_t c; uint64_t x; };   /* compiler puts c at offset 0, x at offset 8 */
+struct s *p = aligned_alloc(64, 64);   /* p sits at the start of a cache line */
+```
+
+**Question:** Which byte offsets of the line does `p->c` occupy, and which does `p->x` occupy? What's in the bytes between them? And if you removed `c` from the struct entirely, would `x` end up in a different line or be more likely to split? Explain using the "address alone decides" rule.
