@@ -855,3 +855,16 @@ Then: in `*(uint16_t*)(buf + 5)`, who chose the address `buf + 5`, you or the co
 > sizeof(struct p) = 9
 > alignof(struct p) = 1
 > ```
+
+> [!example]- You ran `./build/padding` (exit 0)
+> ```
+> offsetof(c) = 0
+> offsetof(x) = 8
+> sizeof(struct s) = 16
+> alignof(struct s) = 8
+> --- packed ---
+> offsetof(c) = 0
+> offsetof(x) = 1
+> sizeof(struct p) = 9
+> alignof(struct p) = 1
+> ```
