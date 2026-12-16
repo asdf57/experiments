@@ -780,3 +780,34 @@ uint16_t v = *(uint16_t*)(buf + 5);
 ```
 
 Then: in `*(uint16_t*)(buf + 5)`, who chose the address `buf + 5`, you or the compiler? And what does the cast tell the compiler about that address that isn't true?
+
+> [!example]- You ran a c cell (exit 1)
+> ```c
+> uint8_t *buf = ...;
+> uint16_t v = *(uint16_t*)(buf + 5);
+> ```
+
+> [!example]- Output
+> ```
+> [compile failed]
+> /home/archusr/dev/experiments/sessions/2026-12-06-data-alignment-linebench/build/cells/cell-9yky1p.c:1:1: error: unknown type name ‘uint8_t’
+>     1 | uint8_t *buf = ...;
+>       | ^~~~~~~
+> /home/archusr/dev/experiments/sessions/2026-12-06-data-alignment-linebench/build/cells/cell-9yky1p.c:1:1: note: ‘uint8_t’ is defined in header ‘<stdint.h>’; this is probably fixable by adding ‘#include <stdint.h>’
+>   +++ |+#include <stdint.h>
+>     1 | uint8_t *buf = ...;
+> /home/archusr/dev/experiments/sessions/2026-12-06-data-alignment-linebench/build/cells/cell-9yky1p.c:1:16: error: expected expression before ‘...’ token
+>     1 | uint8_t *buf = ...;
+>       |                ^~~
+> /home/archusr/dev/experiments/sessions/2026-12-06-data-alignment-linebench/build/cells/cell-9yky1p.c:2:1: error: unknown type name ‘uint16_t’
+>     2 | uint16_t v = *(uint16_t*)(buf + 5);
+>       | ^~~~~~~~
+> /home/archusr/dev/experiments/sessions/2026-12-06-data-alignment-linebench/build/cells/cell-9yky1p.c:2:1: note: ‘uint16_t’ is defined in header ‘<stdint.h>’; this is probably fixable by adding ‘#include <stdint.h>’
+> /home/archusr/dev/experiments/sessions/2026-12-06-data-alignment-linebench/build/cells/cell-9yky1p.c:2:16: error: ‘uint16_t’ undeclared here (not in a function)
+>     2 | uint16_t v = *(uint16_t*)(buf + 5);
+>       |                ^~~~~~~~
+> /home/archusr/dev/experiments/sessions/2026-12-06-data-alignment-linebench/build/cells/cell-9yky1p.c:2:16: note: ‘uint16_t’ is defined in header ‘<stdint.h>’; this is probably fixable by adding ‘#include <stdint.h>’
+> /home/archusr/dev/experiments/sessions/2026-12-06-data-alignment-linebench/build/cells/cell-9yky1p.c:2:25: error: expected expression before ‘)’ token
+>     2 | uint16_t v = *(uint16_t*)(buf + 5);
+>       |                         ^
+> ```
