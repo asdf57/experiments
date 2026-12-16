@@ -82,7 +82,8 @@ bytes print in reverse order because x86 is little-endian, which is a separate t
 ## padding.c
 
 This shows the padding a compiler inserts so that every struct member is aligned. It prints
-`offsetof`, `sizeof` and `alignof` for `struct s { uint8_t c; uint64_t x; }`.
+`offsetof`, `sizeof` and `alignof` for `struct s { uint8_t c; uint64_t x; }`, and the same
+for a `__attribute__((packed))` copy where the padding is turned off and `x` lands at offset 1.
 
 ```sh
 mkdir -p build

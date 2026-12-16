@@ -2,7 +2,7 @@
 title: "Data alignment & linebench"
 tags: [transcript]
 created: 2026-12-07 03:28:38
-state: {"topic": "Data alignment (and why linebench exists)", "focus": "cache lines & why splits happen", "skills": [{"name": "what \"aligned\" means", "level": 3}, {"name": "what the C standard says", "level": 1}, {"name": "what hardware does (traps vs. ok)", "level": 1}, {"name": "cache lines & why splits happen", "level": 2}, {"name": "the cost of a split (linebench)", "level": null}, {"name": "safe unaligned reads (memcpy)", "level": null}, {"name": "linebench mechanics", "level": null}]}
+state: {"topic": "Data alignment (and why linebench exists)", "focus": "what \"aligned\" means", "skills": [{"name": "what \"aligned\" means", "level": 3}, {"name": "what the C standard says", "level": 1}, {"name": "what hardware does (traps vs. ok)", "level": 1}, {"name": "cache lines & why splits happen", "level": 2}, {"name": "the cost of a split (linebench)", "level": null}, {"name": "safe unaligned reads (memcpy)", "level": null}, {"name": "linebench mechanics", "level": null}]}
 ---
 
 # Data alignment & linebench
@@ -752,3 +752,31 @@ I wrote `padding.c` in your workspace. It prints where the compiler actually put
 ```sh
 ./build/padding
 ```
+
+**You** · 2026-12-16 13:02:34
+
+Ok so the only thing stoping us from shooting ourselves in the foot is the compiler. Hypothetically I could've started that qword at offset 1??
+
+> [!example]- Tutor ran Bash: `{"command": "python3 - <<'EOF'\np=\"padding.c\"\ns=open(p).read()\ns=s.replace(\"struct s { uint8_t c; uint64_t x; };\\n\",\n\"struct s { uint8_t c; u`
+> ```
+> built
+> ```
+
+**Tutor** · 2026-12-16 13:02:50
+
+Yes. I've added a second struct to `padding.c` that does exactly that. `__attribute__((packed))` tells GCC/Clang not to insert padding, so `x` starts at offset 1. That's allowed, and the compiler knows `x` is misaligned, so it generates safe code to access it.
+
+But "the compiler stops us" only holds for memory the compiler lays out itself, such as struct members and variables. Look again at the question you started with:
+
+```c
+uint8_t *buf = ...;
+uint16_t v = *(uint16_t*)(buf + 5);
+```
+
+**Question:** First predict the two blocks that `./build/padding` prints (four numbers each, normal struct and packed), then run it:
+
+```sh
+./build/padding
+```
+
+Then: in `*(uint16_t*)(buf + 5)`, who chose the address `buf + 5`, you or the compiler? And what does the cast tell the compiler about that address that isn't true?
