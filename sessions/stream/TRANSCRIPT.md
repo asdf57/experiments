@@ -780,3 +780,8 @@ uint16_t v = *(uint16_t*)(buf + 5);
 ```
 
 Then: in `*(uint16_t*)(buf + 5)`, who chose the address `buf + 5`, you or the compiler? And what does the cast tell the compiler about that address that isn't true?
+
+> [!question]- Review (again): Suppose buf is a char array and you write `*(uint16_t*)buf[5]` versus `*(uint16_t*)&buf[5]`. What does each one actually do, and for the correct form, why might reading a uint16_t at that address be a problem on some hardware?
+> **You:** The first is casting a char to a uint16 so a number. The second is casting the address of that char to a uint16
+>
+> You're right that `buf[5]` is just a char value and `&buf[5]` is an address. But the cast is to `uint16_t*`, a pointer, not to a uint16. In the first form the byte's value is treated as an address and dereferenced, which gives a bogus pointer and probably a crash. The second form reads 2 bytes at offsets 5 and 6. You didn't answer the alignment part. Offset 5 is odd, so the uint16_t read is misaligned. That can be slower, can fault on some hardware, and is undefined behavior in C.
