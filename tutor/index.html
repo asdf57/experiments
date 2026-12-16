@@ -232,9 +232,10 @@
   #map h3.sk { margin-top: 18px; }
   #hintbar { max-width: 780px; margin: 0 auto 6px; font-size: 12px; display: flex; gap: 6px; align-items: center; }
   #hintbar:empty { display: none; }
+  #compose .inner button { white-space: nowrap; }
   #compose button.on { background: var(--accent); color: var(--bg); border-color: var(--accent); }
   #hintbar button { font-size: 11px; padding: 0 7px; line-height: 1.6; }
-  .item.stream .t::before { content: "≋ "; color: var(--accent); }
+  .item.stream .t { color: var(--accent); }
   #side .group { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); padding: 12px 16px 4px; }
   #mapbtn { display: none; }
   @media (max-width: 960px) {
@@ -518,7 +519,7 @@ function openChipMenu(chip) {
   };
 }
 document.addEventListener('pointerdown', e => { if (!e.target.closest('#chipmenu, .chip')) closeChipMenu(); });
-document.addEventListener('keydown', e => { if (e.key === 'Escape') closeChipMenu(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeChipMenu(); $('#map')?.classList.remove('show'); } });
 
 // ---------- sidebar: sessions + usage ----------
 function progress(state) {
@@ -647,6 +648,7 @@ async function open(id) {
     if (!br) return;
     const act = e.target.closest('[data-act]')?.dataset.act || 'filter';
     branchAction(+br.dataset.b, act);
+    $('#map').classList.remove('show');   // the narrow-screen overlay closes once you pick
   };
   $('#mapbtn').onclick = () => $('#map').classList.toggle('show');
   $('#hintbar').onclick = e => { if (e.target.closest('[data-hint]')) setHint(null); };

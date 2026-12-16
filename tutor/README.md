@@ -33,6 +33,20 @@ make Claude Code run commands as you. Over Tailscale, use `TUTOR_HOST=<tailscale
 | `TUTOR_GIT_PUSH` | `1` | push after each auto-commit (`0` = commit only) |
 | `TUTOR_AUTOSAVE_SECS` | `300` | also commit + push notes edited directly in Obsidian |
 
+**The stream** (home screen; design in `STREAM.md`): one lifelong conversation across every
+topic. Just keep asking; the tutor files each turn under a **branch** (a topic thread), starts a
+new branch when you pivot, pauses the one you left, and links related branches. Every turn is a
+fresh `claude -p` call whose memory is rebuilt from SQLite (branch index, the current branch's
+notes, up to 3 related branches, recent messages, the skill map); "tutor recalled: …" under your
+message shows what it loaded, and the tutor can pull any branch with `server.py recall <id>`.
+After each turn a cheap background call (Haiku, no tools) updates that branch's summary, "where
+we left off", insights, open questions and corrected misconceptions, mirrored to
+`vault/Branches/`. Click a branch chip to filter to that branch, continue it next, or move the turn;
+the right panel is the branch tree (**Continue**, ✓ resolve) and the skills of the selected branch;
+**⑂ New** forces a new branch. `server.py import-session <id>` copies an old session into the
+stream, split into branches by one Claude call (done for "Data alignment & linebench"). Old
+sessions still work as before under "Earlier sessions".
+
 The sidebar shows plan usage (5-hour and 7-day windows) from the last Claude call.
 **Whiteboard** (floating button, always visible; tap opens full screen, Esc or Done closes; hold
 the button and drag it to the top to dock the board over the top half, with the chat underneath;
