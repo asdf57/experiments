@@ -192,7 +192,56 @@
              background: #fffdf8; display: block; margin-top: 6px; }
   #head button.on { background: var(--accent); color: var(--bg); border-color: var(--accent); }
 
-  @media (max-width: 960px) { #map { display: none; } }
+  /* the stream: branch chips, recalled lines, branch tree */
+  .chip { --h: 160; display: inline-flex; align-items: center; gap: 4px; font-size: 11px; line-height: 1.6;
+          padding: 0 8px; border-radius: 999px; cursor: pointer; border: 1px solid hsl(var(--h) 40% 50% / .55);
+          background: hsl(var(--h) 45% 50% / .14); color: var(--text); max-width: 340px; vertical-align: middle; }
+  .chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chip.pending { opacity: .6; cursor: default; border-style: dashed; }
+  .msg.user .who { display: flex; justify-content: flex-end; gap: 6px; align-items: center; }
+  .recalled { font-size: 11px; color: var(--muted); text-align: right; margin: 3px 0 0; }
+  .recalled b { font-weight: 500; color: var(--text); }
+  #filterbar { position: sticky; top: -20px; z-index: 2; max-width: 780px; margin: -8px auto 14px; padding: 6px 12px;
+               background: var(--panel); border: 1px solid var(--line); border-radius: 8px; font-size: 13px;
+               display: flex; gap: 8px; align-items: center; }
+  #filterbar button { margin-left: auto; font-size: 12px; padding: 2px 10px; }
+  #chipmenu { position: fixed; z-index: 60; background: var(--bg); border: 1px solid var(--line); border-radius: 8px;
+              box-shadow: 0 6px 24px rgb(0 0 0 / .25); padding: 6px; display: flex; flex-direction: column; gap: 4px;
+              font-size: 13px; min-width: 240px; }
+  #chipmenu button { text-align: left; padding: 5px 10px; }
+  #chipmenu select { font: inherit; font-size: 13px; color: var(--text); background: var(--panel);
+                     border: 1px solid var(--line); border-radius: 6px; padding: 4px; }
+  #chipmenu label { font-size: 11px; color: var(--muted); padding: 2px 4px 0; }
+  .tree .br { --h: 160; border-left: 3px solid hsl(var(--h) 45% 50% / .8); padding: 4px 6px 5px 8px; margin: 0 0 6px;
+              border-radius: 0 6px 6px 0; cursor: pointer; font-size: 13px; }
+  .tree .br:hover, .tree .br.sel { background: var(--panel); }
+  .tree .br.cur .bt { font-weight: 650; }
+  .tree .row1 { display: flex; gap: 6px; align-items: center; }
+  .tree .bt { flex: 1; min-width: 0; }
+  .tree .dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--accent); }
+  .tree .dot.paused { background: var(--warn); } .tree .dot.resolved { background: var(--muted); opacity: .6; }
+  .tree .br.resolved .bt { color: var(--muted); }
+  .tree .lo { font-size: 11.5px; color: var(--muted); margin-top: 1px; display: -webkit-box; -webkit-line-clamp: 2;
+              -webkit-box-orient: vertical; overflow: hidden; }
+  .tree .lk { font-size: 11px; color: var(--muted); margin-top: 2px; }
+  .tree .acts { display: none; gap: 3px; flex: none; }
+  .tree .br:hover > .row1 .acts, .tree .br.sel > .row1 .acts { display: inline-flex; }
+  .tree .acts button { font-size: 11px; padding: 0 6px; line-height: 1.6; }
+  .tree .kids { margin-left: 10px; }
+  #map h3 + .tree { margin-top: 8px; }
+  #map h3.sk { margin-top: 18px; }
+  #hintbar { max-width: 780px; margin: 0 auto 6px; font-size: 12px; display: flex; gap: 6px; align-items: center; }
+  #hintbar:empty { display: none; }
+  #hintbar button { font-size: 11px; padding: 0 7px; line-height: 1.6; }
+  .item.stream .t::before { content: "≋ "; color: var(--accent); }
+  #side .group { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); padding: 12px 16px 4px; }
+  #mapbtn { display: none; }
+  @media (max-width: 960px) {
+    #map { display: none; }
+    #mapbtn { display: inline-block; }
+    #map.show { display: block; position: fixed; right: 0; top: 0; bottom: 0; z-index: 30; background: var(--bg);
+                box-shadow: -4px 0 18px rgb(0 0 0 / .25); }
+  }
   @media (max-width: 640px) {
     body { flex-direction: column; }
     #side { width: 100%; max-height: 34vh; border-right: 0; border-bottom: 1px solid var(--line); }
@@ -204,7 +253,7 @@
 <body>
 <nav id="side">
   <h1>Socratic Tutor</h1>
-  <button id="new" class="primary">New session</button>
+  <button id="new" title="A separate single-topic session, outside the stream">New separate session</button>
   <div id="list"></div>
   <div id="usage"></div>
 </nav>
@@ -232,7 +281,7 @@
 <script>
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let current = null, session = null, pollTimer = null, waitStart = null;
+let current = null, session = null, pollTimer = null, waitStart = null, streamId = null;
 
 async function api(path, body) {
   const r = await fetch(path, body === undefined ? {} :
@@ -350,9 +399,125 @@ function renderMsg(m) {
     // a scratch cell (or a block no longer on screen): show it where it was first run
     return `<div class="msg scratch"><div class="who">you · ${CELL_NAMES[r.lang] || r.lang} cell</div>${cellHtml(r.cell, r.lang, r.src, {scratch: true})}</div>`;
   }
+  if (m.role === 'user' && session?.kind === 'stream') {
+    let recalled = '';
+    try {
+      const ids = (JSON.parse(m.meta || 'null')?.loaded || []).filter(i => i !== m.branch_id && branchById(i));
+      if (ids.length) recalled = `<div class="recalled">tutor recalled: ${ids.map(i => `<b>${esc(branchById(i).title)}</b>`).join(', ')}</div>`;
+    } catch {}
+    return `<div class="msg user" data-msg="${m.id ?? ''}"><div class="who">${branchChip(m)}<span>you</span></div>
+      <div class="bubble">${md(m.content)}</div>${recalled}</div>`;
+  }
   return `<div class="msg ${m.role}"><div class="who">${who[m.role] || m.role}</div>
     <div class="bubble">${m.role === 'error' ? esc(m.content) : md(m.content)}</div></div>`;
 }
+
+// ---------- the stream: one timeline, branches (STREAM.md) ----------
+let branchFilter = null;   // show only this branch and its sub-branches
+let branchHint = null;     // the next message continues this branch id, or 'new'
+const hue = id => (id * 47 + 160) % 360;
+const branchById = id => session?.branches?.find(b => b.id === id);
+function branchChip(m) {
+  const b = branchById(m.branch_id);
+  if (!b) return `<span class="chip pending"><span>${m.id ? 'unfiled' : 'filing…'}</span></span>`;
+  return `<span class="chip" style="--h:${hue(b.id)}" data-chip="${m.id}" data-b="${b.id}" title="Branch #${b.id}: click for options">⑂ <span>${esc(b.title)}</span></span>`;
+}
+function currentBranch(s) {
+  return s.messages.findLast(m => m.role === 'user' && m.branch_id)?.branch_id ?? null;
+}
+function subtree(id, s) {
+  const ids = new Set([id]);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const b of s.branches) if (b.parent_id && ids.has(b.parent_id) && !ids.has(b.id)) { ids.add(b.id); grew = true; }
+  }
+  return ids;
+}
+function renderBranches(s) {
+  const cur = currentBranch(s), kids = new Map();
+  for (const b of s.branches) {
+    const p = s.branches.some(x => x.id === b.parent_id) ? b.parent_id : 0;
+    if (!kids.has(p)) kids.set(p, []);
+    kids.get(p).push(b);
+  }
+  const order = {open: 0, paused: 1, resolved: 2};
+  const row = b => {
+    const links = s.links.filter(l => l.a === b.id || l.b === b.id).map(l => {
+      const o = branchById(l.a === b.id ? l.b : l.a);
+      return o ? `${l.kind === 'relates' ? '↔' : l.kind} ${esc(o.title)}` : '';
+    }).filter(Boolean);
+    const ch = (kids.get(b.id) || []).sort((x, y) => order[x.status] - order[y.status] || y.updated.localeCompare(x.updated));
+    return `<div class="br ${b.status} ${b.id === cur ? 'cur' : ''} ${b.id === branchFilter ? 'sel' : ''}" data-b="${b.id}" style="--h:${hue(b.id)}">
+      <div class="row1"><i class="dot ${b.status}" title="${b.status}"></i><span class="bt">${esc(b.title)}</span>
+        <span class="acts"><button data-act="continue" title="Your next message continues this branch">Continue</button>
+          <button data-act="${b.status === 'resolved' ? 'open' : 'resolved'}" title="${b.status === 'resolved' ? 'Reopen' : 'Mark resolved'}">${b.status === 'resolved' ? '↺' : '✓'}</button></span></div>
+      ${b.left_off ? `<div class="lo" title="${esc(b.left_off)}">${esc(b.left_off)}</div>` : ''}
+      ${links.length ? `<div class="lk">${links.slice(0, 3).join(' · ')}</div>` : ''}
+      ${ch.length ? `<div class="kids">${ch.map(row).join('')}</div>` : ''}</div>`;
+  };
+  const roots = (kids.get(0) || []).sort((x, y) => order[x.status] - order[y.status] || y.updated.localeCompare(x.updated));
+  const focus = branchFilter ?? cur;
+  const sk = s.skills.filter(k => focus == null || subtree(focus, s).has(k.branch_id));
+  return `<h3>Branches</h3>` + (roots.length ? `<div class="tree">${roots.map(row).join('')}</div>`
+      : '<div class="legend">Ask anything. The tutor files each turn under a branch and starts new ones when you pivot.</div>') +
+    `<h3 class="sk">Skills${focus != null && branchById(focus) ? ` · ${esc(branchById(focus).title)}` : ''}</h3>` +
+    (sk.length ? sk.map(k => `<div class="skill"><div class="row"><span class="n">${esc(k.name)}</span><span>${k.level == null ? '?' : k.level}/5</span></div>
+      <div class="lv">${[1,2,3,4,5].map(i => `<i class="${k.level >= i ? 'on' : ''}"></i>`).join('')}</div></div>`).join('')
+      : '<div class="legend">None yet.</div>') +
+    `<div class="legend">0 unaware · 1 heard of it · 2 can follow · 3 with help · 4 independent · 5 can teach</div>`;
+}
+function renderHint() {
+  const bar = $('#hintbar');
+  if (!bar) return;
+  const b = typeof branchHint === 'number' ? branchById(branchHint) : null;
+  bar.innerHTML = branchHint === 'new' ? `Next message starts a <b>new branch</b> <button data-hint="x">×</button>`
+    : b ? `Next message continues <span class="chip" style="--h:${hue(b.id)}">⑂ <span>${esc(b.title)}</span></span> <button data-hint="x">×</button>` : '';
+  const nb = $('#newbranch');
+  if (nb) nb.classList.toggle('on', branchHint === 'new');
+}
+function setHint(h) { branchHint = h; renderHint(); $('#input')?.focus(); }
+function setFilter(id) { branchFilter = id; paint(session); $('#chat').scrollTop = $('#chat').scrollHeight; }
+async function branchAction(id, act) {
+  if (act === 'continue') return setHint(id);
+  if (act === 'filter') return setFilter(branchFilter === id ? null : id);
+  await api(`/api/sessions/${current}/branch`, {id, status: act});
+  paint(await api('/api/sessions/' + current));
+}
+function closeChipMenu() { $('#chipmenu')?.remove(); }
+function openChipMenu(chip) {
+  closeChipMenu();
+  const bid = +chip.dataset.b, msg = +chip.dataset.chip, b = branchById(bid);
+  const opts = session.branches.filter(x => x.id !== bid)
+    .map(x => `<option value="${x.id}">#${x.id} ${esc(x.title)}</option>`).join('');
+  const m = document.createElement('div');
+  m.id = 'chipmenu';
+  m.innerHTML = `<button data-m="filter">${branchFilter === bid ? 'Show everything' : `Show only “${esc(b.title)}”`}</button>
+    <button data-m="continue">Continue this branch next</button>
+    <label>Move this turn to</label>
+    <select><option value="">choose a branch…</option>${opts}<option value="new">New branch…</option></select>`;
+  document.body.appendChild(m);
+  const r = chip.getBoundingClientRect();
+  m.style.top = Math.min(innerHeight - m.offsetHeight - 8, r.bottom + 4) + 'px';
+  m.style.left = Math.max(8, Math.min(innerWidth - m.offsetWidth - 8, r.right - m.offsetWidth)) + 'px';
+  m.onclick = e => {
+    const a = e.target.closest('[data-m]')?.dataset.m;
+    if (a) { closeChipMenu(); branchAction(bid, a); }
+  };
+  m.querySelector('select').onchange = async e => {
+    let target = e.target.value;
+    if (!target) return;
+    if (target === 'new') {
+      const t = prompt('Title for the new branch');
+      if (!t) return;
+      target = 'new:' + t;
+    }
+    closeChipMenu();
+    try { await api(`/api/sessions/${current}/move`, {msg, branch: target}); } catch (err) { return alert(err.message); }
+    paint(await api('/api/sessions/' + current));
+  };
+}
+document.addEventListener('pointerdown', e => { if (!e.target.closest('#chipmenu, .chip')) closeChipMenu(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeChipMenu(); });
 
 // ---------- sidebar: sessions + usage ----------
 function progress(state) {
@@ -363,12 +528,17 @@ function progress(state) {
 }
 async function loadList() {
   const rows = await api('/api/sessions');
-  $('#list').innerHTML = rows.map(r => `
-    <div class="item ${r.id === current ? 'active' : ''}" data-id="${r.id}">
+  streamId = rows.find(r => r.kind === 'stream')?.id ?? null;
+  const item = r => `
+    <div class="item ${r.kind === 'stream' ? 'stream' : ''} ${r.id === current ? 'active' : ''}" data-id="${r.id}">
       <div class="t">${esc(r.title)}</div>
-      <div class="m"><span class="mini"><i style="width:${Math.round(progress(r.state) * 100)}%"></i></span>
-        ${r.busy ? 'thinking…' : esc(r.updated.slice(0, 10))}</div>
-    </div>`).join('');
+      <div class="m">${r.kind === 'stream' ? '<span>every topic, one conversation</span>' :
+        `<span class="mini"><i style="width:${Math.round(progress(r.state) * 100)}%"></i></span>`}
+        ${r.busy ? 'thinking…' : r.kind === 'stream' ? '' : esc(r.updated.slice(0, 10))}</div>
+    </div>`;
+  const old = rows.filter(r => r.kind !== 'stream');
+  $('#list').innerHTML = rows.filter(r => r.kind === 'stream').map(item).join('') +
+    (old.length ? '<div class="group">Earlier sessions</div>' + old.map(item).join('') : '');
   $('#list').querySelectorAll('.item').forEach(el => el.onclick = () => { location.hash = el.dataset.id; });
 }
 async function loadUsage() {
@@ -410,7 +580,8 @@ async function open(id) {
     <div id="head"><div class="ttl"><h2>${esc(s.title)}</h2>
       <div class="sub mono" id="sub"></div></div>
       <button id="boardbtn" title="Scratch-pad whiteboard, saved in the session workspace">Whiteboard</button>
-      <button id="export" title="Write a session note and topic notes into ~/dev/experiments/vault">Export to vault</button></div>
+      <button id="mapbtn" title="Branches and skills">${s.kind === 'stream' ? 'Branches' : 'Skills'}</button>
+      <button id="export" title="${s.kind === 'stream' ? 'Write or update topic notes in ~/dev/experiments/vault from the branch notes' : 'Write a session note and topic notes into ~/dev/experiments/vault'}">${s.kind === 'stream' ? 'Update topic notes' : 'Export to vault'}</button></div>
     <button id="boardfab" class="primary" title="Open the whiteboard">
       <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.5 2.5l3 3L6 13H3v-3z"/></svg>Whiteboard</button>
     <div id="dockhint">Drop to dock the whiteboard here</div>
@@ -448,9 +619,10 @@ async function open(id) {
         <div id="dockgrip" title="Drag to resize"><i></i></div>
       </section>
       <aside id="map"></aside></div>
-    <form id="compose"><div class="inner">
+    <form id="compose"><div id="hintbar"></div><div class="inner">
       <textarea id="input" rows="1" placeholder="Answer…  (!cmd runs a shell command)"></textarea>
       <button type="button" id="newcell" title="Add a scratch code cell to the chat (runs in the session directory)">+ Code</button>
+      ${s.kind === 'stream' ? '<button type="button" id="newbranch" title="Start a new branch with your next message (the tutor normally decides)">⑂ New</button>' : ''}
       <button class="primary" id="send">Send</button></div>
       <div class="hint">Enter to send · Shift+Enter for a newline · start with ! to run a command · code blocks are editable: Ctrl+Enter runs them in place</div></form>`;
   paint(s);
@@ -462,7 +634,22 @@ async function open(id) {
     input.classList.toggle('shellmode', input.value.startsWith('!'));
   };
   $('#export').onclick = () => run('/api/sessions/' + id + '/export', {});
-  $('#chat').onclick = onCodeButton;
+  branchFilter = null; branchHint = null;
+  $('#chat').onclick = e => {
+    const chip = e.target.closest('.chip[data-chip]');
+    if (chip) return openChipMenu(chip);
+    if (e.target.closest('[data-unfilter]')) return setFilter(null);
+    onCodeButton(e);
+  };
+  $('#map').onclick = e => {
+    const br = e.target.closest('.br');
+    if (!br) return;
+    const act = e.target.closest('[data-act]')?.dataset.act || 'filter';
+    branchAction(+br.dataset.b, act);
+  };
+  $('#mapbtn').onclick = () => $('#map').classList.toggle('show');
+  $('#hintbar').onclick = e => { if (e.target.closest('[data-hint]')) setHint(null); };
+  if ($('#newbranch')) $('#newbranch').onclick = () => setHint(branchHint === 'new' ? null : 'new');
   $('#chat').oninput = onCellInput;
   $('#chat').onkeydown = onCellKey;
   $('#newcell').onclick = newScratchCell;
@@ -479,11 +666,20 @@ function paint(s) {
   cellRuns.clear();
   for (const m of s.messages) if (m.role === 'shell') { const r = JSON.parse(m.content); if (r.cell) cellRuns.set(r.cell, r); }
   for (const k of scratchPending.keys()) if (cellRuns.has(k)) scratchPending.delete(k);
-  chat.innerHTML = s.messages.map(renderMsg).join('') +
+  let msgs = s.messages;
+  if (s.kind === 'stream' && branchFilter != null) {
+    if (!branchById(branchFilter)) branchFilter = null;
+    else { const keep = subtree(branchFilter, s); msgs = msgs.filter(m => keep.has(m.branch_id)); }
+  }
+  const fb = s.kind === 'stream' && branchFilter != null
+    ? `<div id="filterbar"><span class="chip" style="--h:${hue(branchFilter)}">⑂ <span>${esc(branchById(branchFilter).title)}</span></span>
+       and its sub-branches <button data-unfilter>Show everything</button></div>` : '';
+  chat.innerHTML = fb + msgs.map(renderMsg).join('') +
     [...scratchPending].filter(([, p]) => p.sid === s.id).map(([k, p]) => scratchMsg(k, p.lang)).join('') +
     (s.busy ? `<div class="msg"><div class="who">tutor</div><div class="bubble thinking" id="wait">thinking…</div></div>` : '') ||
     '<div id="empty">No messages yet.</div>';
-  $('#map').innerHTML = renderMap(s.state);
+  $('#map').innerHTML = s.kind === 'stream' ? renderBranches(s) : renderMap(s.state);
+  renderHint();
   $('#sub').textContent = `${(s.workspace || s.cwd || '').replace(/^\/home\/[^/]+/, '~')}` +
     (s.cost ? `  ·  ≈$${s.cost.toFixed(2)} API-equivalent` : '');
   $('#sub').title = 'Session workspace (code + RUN.md). Cost is what these turns would cost on the API; on a subscription they count toward plan usage instead.';
@@ -580,7 +776,10 @@ function send() {
   }
   if ($('#send').disabled) return;
   input.value = ''; input.oninput();
-  run('/api/sessions/' + current + '/message', {text}, text);
+  const body = {text};
+  if (session?.kind === 'stream' && branchHint != null) body.branch = branchHint;
+  setHint(null);
+  run('/api/sessions/' + current + '/message', body, text);
 }
 
 // ---------- whiteboard: the learner's scratch pad, never sent to the tutor ----------
@@ -1338,9 +1537,11 @@ $('#dlg').onclose = async () => {
 };
 
 window.onhashchange = () => { const id = +location.hash.slice(1); if (id && id !== current) open(id); };
-loadList();
 loadUsage();
-if (+location.hash.slice(1)) open(+location.hash.slice(1));
+loadList().then(() => {
+  if (+location.hash.slice(1)) open(+location.hash.slice(1));
+  else if (streamId) location.hash = streamId;   // the stream is home
+});
 </script>
 </body>
 </html>

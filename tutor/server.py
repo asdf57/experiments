@@ -48,7 +48,8 @@ busy_lock = threading.Lock()
 def system_prompt(sess):
     skill = SKILL.read_text()
     skill = re.sub(r"\A---.*?---\s*", "", skill, flags=re.S)  # drop frontmatter
-    return (skill + "\n\n" + (APP / "prompt.md").read_text() +
+    extra = (APP / "prompt-stream.md").read_text() if sess["kind"] == "stream" else ""
+    return (skill + "\n\n" + (APP / "prompt.md").read_text() + extra +
             f"\n\nThis session's workspace: {sess['workspace']}\n")
 
 
@@ -78,6 +79,42 @@ def db():
     """)
     if "workspace" not in [r[1] for r in conn.execute("PRAGMA table_info(sessions)")]:
         conn.execute("ALTER TABLE sessions ADD COLUMN workspace TEXT")
+    # the stream (STREAM.md): one session of kind 'stream'; its turns are tagged with branches
+    if "kind" not in [r[1] for r in conn.execute("PRAGMA table_info(sessions)")]:
+        conn.execute("ALTER TABLE sessions ADD COLUMN kind TEXT NOT NULL DEFAULT 'session'")
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(messages)")]
+    if "branch_id" not in cols:
+        conn.execute("ALTER TABLE messages ADD COLUMN branch_id INTEGER")
+        conn.execute("ALTER TABLE messages ADD COLUMN meta TEXT")
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS branches (
+            id INTEGER PRIMARY KEY,
+            session_id INTEGER NOT NULL REFERENCES sessions(id),
+            title TEXT NOT NULL,
+            parent_id INTEGER REFERENCES branches(id),
+            status TEXT NOT NULL DEFAULT 'open',   -- open | paused | resolved
+            summary TEXT NOT NULL DEFAULT '',
+            left_off TEXT NOT NULL DEFAULT '',
+            notes TEXT NOT NULL DEFAULT '{}',      -- {insights, open_questions, misconceptions}
+            upto INTEGER NOT NULL DEFAULT 0,       -- last message id the librarian has summarized
+            created TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE TABLE IF NOT EXISTS links (
+            a INTEGER NOT NULL REFERENCES branches(id),
+            b INTEGER NOT NULL REFERENCES branches(id),
+            kind TEXT NOT NULL DEFAULT 'relates',  -- relates | prereq (a before b) | contrasts | example (a of b)
+            note TEXT,
+            PRIMARY KEY (a, b, kind)
+        );
+        CREATE TABLE IF NOT EXISTS skills (
+            name TEXT PRIMARY KEY,
+            level INTEGER,                         -- 0-5, NULL = undiagnosed
+            branch_id INTEGER REFERENCES branches(id),
+            updated TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE INDEX IF NOT EXISTS messages_branch ON messages(branch_id);
+    """)
     return conn
 
 
@@ -121,7 +158,10 @@ def stream_claude(sess, prompt, emit):
            "--append-system-prompt", system_prompt(sess)]
     for d in EXTRA_DIRS + [str(ROOT)]:
         cmd += ["--add-dir", d]
-    cmd += ["--resume" if sess["started"] else "--session-id", sess["claude_sid"]]
+    if sess["kind"] in ("stream", "export"):   # memory is rebuilt every turn (build_context): nothing to resume
+        cmd += ["--no-session-persistence"]
+    else:
+        cmd += ["--resume" if sess["started"] else "--session-id", sess["claude_sid"]]
     p = subprocess.Popen(cmd, cwd=sess["cwd"] or ROOT, stdin=subprocess.DEVNULL,
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     watchdog = threading.Timer(1800, p.kill)
@@ -354,7 +394,8 @@ def write_transcript(conn, sid):
     who = {"user": "**You**", "assistant": "**Tutor**", "export": "**Export**", "error": "**Error**"}
     out = [f"---\ntitle: \"{sess['title']}\"\ntags: [transcript]\ncreated: {sess['created']}\n"
            f"state: {sess['state'] or 'null'}\n---\n\n# {sess['title']}\n"]
-    for m in conn.execute("SELECT role, content, created FROM messages WHERE session_id=? ORDER BY id", (sid,)):
+    titles = {b["id"]: b["title"] for b in conn.execute("SELECT id, title FROM branches WHERE session_id=?", (sid,))}
+    for m in conn.execute("SELECT role, content, created, branch_id FROM messages WHERE session_id=? ORDER BY id", (sid,)):
         if m["role"] in ("tool", "shell"):
             r = json.loads(m["content"])
             head = (f"Tutor ran {r['name']}: `{json.dumps(r['input'])[:150]}`" if m["role"] == "tool"
@@ -367,7 +408,8 @@ def write_transcript(conn, sid):
             body = (r.get("output") or "").rstrip().replace("```", "ʼʼʼ")
             out.append(f"> [!example]- {head}\n" + "\n".join("> " + l for l in f"```\n{body}\n```".split("\n")) + "\n")
         else:
-            out.append(f"{who.get(m['role'], m['role'])} · {m['created']}\n\n{m['content']}\n")
+            tag = f" · ⑂ {titles[m['branch_id']]}" if m["branch_id"] in titles else ""
+            out.append(f"{who.get(m['role'], m['role'])} · {m['created']}{tag}\n\n{m['content']}\n")
     Path(sess["workspace"], "TRANSCRIPT.md").write_text("\n".join(out))
 
 
@@ -396,6 +438,12 @@ def write_index(conn):
         links += [f"[[Sessions/{n}|note]]" for n in notes if n.endswith(" " + s["title"].replace("/", ""))]
         lines.append(f"- {s['created'][:10]} **{s['title']}** (#{s['id']}) {' · '.join(links)}"
                      + (f"\n  - {skills}" if skills else ""))
+    branches = conn.execute("SELECT * FROM branches ORDER BY updated DESC").fetchall()
+    if branches:
+        lines += ["", "## Stream branches", ""]
+        for b in branches:
+            lines.append(f"- [[Branches/{note_name(b)}|{b['title']}]] (#{b['id']}, {b['status']})"
+                         + (f": {b['left_off'][:140]}" if b["left_off"] else ""))
     lines += ["", "## Topics", ""]
     for p in sorted((VAULT / "Topics").glob("*.md")):
         lines.append(f"- [[Topics/{p.stem}|{p.stem}]]: {frontmatter(p).get('summary', '').strip(chr(34))}")
@@ -528,6 +576,480 @@ def adopt(src, title):
     print(f"adopted as session {sid}: {ws}")
 
 
+# ---------------------------------------------------------------------------------------------
+# The stream (STREAM.md): one timeline, many branches. Memory is rebuilt every turn from SQLite.
+
+BRANCHES = VAULT / "Branches"
+STOP = set("""a an and are as at be but by can do does for from had has have how i if in into is it its
+just like me my no not of on or so that the then there these this to was we what when where which
+who why will with would you your about also any been could did get got just more most much only other
+our out over same should some such than them they too very want way well were yes""".split())
+librarian_lock = threading.Lock()
+
+
+def ensure_stream(conn):
+    row = conn.execute("SELECT * FROM sessions WHERE kind='stream'").fetchone()
+    if row:
+        return row
+    ws = SESSIONS / "stream"
+    ws.mkdir(parents=True, exist_ok=True)
+    if not (ws / "RUN.md").exists():
+        (ws / "RUN.md").write_text('---\nsession: "Stream"\ntags: [workspace]\n---\n\n# Stream workspace\n\n'
+                                   "One subfolder per topic; one section per artifact.\n")
+    conn.execute("INSERT INTO sessions(title, claude_sid, cwd, workspace, started, kind) VALUES (?,?,?,?,1,'stream')",
+                 ("Stream", str(uuid.uuid4()), str(ws), str(ws)))
+    conn.commit()
+    return conn.execute("SELECT * FROM sessions WHERE kind='stream'").fetchone()
+
+
+def words(text):
+    return {w for w in re.findall(r"[a-z][a-z0-9_+-]{2,}", text.lower()) if w not in STOP}
+
+
+def branch_dict(b):
+    d = dict(b)
+    try:
+        d["notes"] = json.loads(b["notes"] or "{}")
+    except json.JSONDecodeError:
+        d["notes"] = {}
+    return d
+
+
+def branch_block(b, full=True):
+    """A branch as text for the tutor's context."""
+    n = branch_dict(b)["notes"]
+    head = f"#{b['id']} {b['title']} [{b['status']}]" + (f" (split from #{b['parent_id']})" if b["parent_id"] else "")
+    if not full:
+        return f"- {head}" + (f": {b['left_off']}" if b["left_off"] else "")
+    out = [f"### {head}"]
+    if b["summary"]:
+        out.append(b["summary"])
+    if b["left_off"]:
+        out.append(f"Where we left off: {b['left_off']}")
+    for key, label in (("insights", "Learner has shown"), ("misconceptions", "Misconceptions corrected"),
+                       ("open_questions", "Open questions")):
+        if n.get(key):
+            out.append(f"{label}:\n" + "\n".join(f"  - {x}" for x in n[key]))
+    return "\n".join(out)
+
+
+def clip(text, n):
+    text = text.strip()
+    return text if len(text) <= n else text[:n] + " […]"
+
+
+def msg_line(m, titles):
+    tag = f"[#{m['branch_id']} {titles.get(m['branch_id'], '?')}]" if m["branch_id"] else "[unfiled]"
+    who = "learner" if m["role"] == "user" else "tutor"
+    return f"{tag} {who}: {clip(m['content'], 1500)}"
+
+
+def current_branch(conn, sid):
+    row = conn.execute("SELECT branch_id FROM messages WHERE session_id=? AND role='user' AND branch_id IS NOT NULL "
+                       "ORDER BY id DESC LIMIT 1", (sid,)).fetchone()
+    return row[0] if row else None
+
+
+def build_context(conn, sid, text, hint):
+    """The tutor's memory for one turn. Returns (context text, ids of branches loaded in full)."""
+    branches = {b["id"]: b for b in conn.execute("SELECT * FROM branches WHERE session_id=? ORDER BY updated DESC", (sid,))}
+    titles = {i: b["title"] for i, b in branches.items()}
+    cur = hint if isinstance(hint, int) and hint in branches else current_branch(conn, sid)
+    cur = cur if cur in branches else None
+    linked = set()
+    if cur:
+        for a, b in conn.execute("SELECT a, b FROM links WHERE a=? OR b=?", (cur, cur)):
+            linked.add(b if a == cur else a)
+        if branches[cur]["parent_id"]:
+            linked.add(branches[cur]["parent_id"])
+        linked |= {i for i, b in branches.items() if b["parent_id"] == cur}
+    q = words(text)
+    scored = []
+    for i, b in branches.items():
+        if i == cur:
+            continue
+        overlap = len(q & words(b["title"])) * 2 + len(q & words(b["summary"] + " " + b["left_off"] + " " + b["notes"]))
+        score = overlap + (3 if i in linked else 0)
+        if score:
+            scored.append((score, i))
+    related = [i for _, i in sorted(scored, reverse=True)[:3]]
+
+    out = ["<memory>", "This is your memory of the whole stream, rebuilt for this turn. The learner sees one "
+           "continuous conversation; you see the parts relevant to their message.", ""]
+    if branches:
+        shown = list(branches.values())[:60]
+        out += ["## All branches (most recent first)"] + [branch_block(b, full=False) for b in shown]
+        if len(branches) > 60:
+            out.append(f"- … {len(branches) - 60} older branches (use recall or search)")
+        out.append("")
+    else:
+        out += ["## Branches", "None yet: this is the first turn of the stream.", ""]
+    if hint == "new":
+        out += ["The learner asked to start a NEW branch with this message.", ""]
+    if cur:
+        out += ["## Current branch" + (" (the learner chose to continue it)" if hint == cur else ""),
+                branch_block(branches[cur]), ""]
+    if related:
+        out += ["## Possibly related branches"] + [branch_block(branches[i]) + "\n" for i in related]
+    sk = conn.execute("SELECT name, level, branch_id FROM skills ORDER BY updated DESC LIMIT 80").fetchall()
+    if sk:
+        out += ["## Skill map (name: level, branch)"] + [
+            f"- {r['name']}: {'?' if r['level'] is None else r['level']}" + (f" (#{r['branch_id']})" if r["branch_id"] else "")
+            for r in sk] + [""]
+    recent = conn.execute("SELECT * FROM messages WHERE session_id=? AND role IN ('user','assistant') "
+                          "ORDER BY id DESC LIMIT 9", (sid,)).fetchall()[1:]   # [0] is this message
+    seen = {m["id"] for m in recent}
+    if cur:
+        back = [m for m in conn.execute("SELECT * FROM messages WHERE branch_id=? AND role IN ('user','assistant') "
+                                        "ORDER BY id DESC LIMIT 4", (cur,)) if m["id"] not in seen]
+        if back:
+            out += [f"## Branch #{cur}'s last exchanges before the recent conversation (oldest first)"]
+            out += [msg_line(m, titles) for m in reversed(back)] + [""]
+    if recent:
+        out += ["## Recent conversation (oldest first)"] + [msg_line(m, titles) for m in reversed(recent)] + [""]
+    out += [f"To read any branch in full: `python3 {APP}/server.py recall <id>`; to search everything: "
+            f"`python3 {APP}/server.py search <terms>`.", "</memory>"]
+    return "\n".join(out), [i for i in [cur, *related] if i], cur
+
+
+def as_int(v):
+    try:
+        return int(str(v).lstrip("#"))
+    except (TypeError, ValueError):
+        return None
+
+
+def apply_state(conn, sid, st, cur, fallback="General"):
+    """Apply the tutor's <state> to the stream. Returns the branch id this turn belongs to."""
+    exists = lambda i: i and conn.execute("SELECT 1 FROM branches WHERE id=? AND session_id=?", (i, sid)).fetchone()
+    b = st.get("branch")
+    bid = None
+    if isinstance(b, dict) and b.get("new"):
+        parent = as_int(b.get("parent"))
+        bid = conn.execute("INSERT INTO branches(session_id, title, parent_id) VALUES (?,?,?)",
+                           (sid, str(b["new"])[:120], parent if exists(parent) else cur)).lastrowid
+    elif exists(as_int(b)):
+        bid = as_int(b)
+    bid = bid or cur
+    if not bid:
+        bid = conn.execute("INSERT INTO branches(session_id, title) VALUES (?,?)",
+                           (sid, str(st.get("topic") or fallback)[:120])).lastrowid
+    conn.execute("UPDATE branches SET status='open', updated=CURRENT_TIMESTAMP WHERE id=?", (bid,))
+    for k, v in (st.get("status") or {}).items():
+        if exists(as_int(k)) and v in ("open", "paused", "resolved"):
+            conn.execute("UPDATE branches SET status=? WHERE id=?", (v, as_int(k)))
+    for l in st.get("links") or []:
+        a, to = as_int(l.get("from")) or bid, as_int(l.get("to"))
+        kind = l.get("kind") if l.get("kind") in ("relates", "prereq", "contrasts", "example") else "relates"
+        if a != to and exists(a) and exists(to):
+            conn.execute("INSERT OR IGNORE INTO links(a, b, kind, note) VALUES (?,?,?,?)", (a, to, kind, l.get("note")))
+    for k in st.get("skills") or []:
+        if not k.get("name"):
+            continue
+        lv = k.get("level")
+        lv = max(0, min(5, int(lv))) if isinstance(lv, (int, float)) else None
+        conn.execute("INSERT INTO skills(name, level, branch_id) VALUES (?,?,?) ON CONFLICT(name) DO UPDATE SET "
+                     "level=COALESCE(excluded.level, level), updated=CURRENT_TIMESTAMP",
+                     (str(k["name"])[:80], lv, as_int(k.get("branch")) if exists(as_int(k.get("branch"))) else bid))
+    return bid
+
+
+def stream_turn(sid, text, hint, emit):
+    """A stream turn: rebuild memory, one fresh Claude call, file the turn under a branch."""
+    conn = db()
+    sess = conn.execute("SELECT * FROM sessions WHERE id=?", (sid,)).fetchone()
+    uid = conn.execute("INSERT INTO messages(session_id, role, content) VALUES (?,?,?)",
+                       (sid, "user", text)).lastrowid
+    conn.commit()
+    ctx, loaded, cur = build_context(conn, sid, text, hint)
+    prompt = ctx + "\n\n" + with_shell_context(conn, sid, text)
+    try:
+        parts, cost = stream_claude(sess, prompt, emit)
+    except RuntimeError as e:
+        conn.execute("INSERT INTO messages(session_id, role, content, branch_id) VALUES (?,?,?,?)",
+                     (sid, "error", str(e), current_branch(conn, sid)))
+        conn.commit()
+        record(sid, "error")
+        return emit({"t": "error", "error": str(e)})
+    st, rows = {}, []
+    for kind, val in parts:
+        if kind == "tool":
+            rows.append(("tool", json.dumps({k: val[k] for k in ("name", "input", "output")})))
+            continue
+        t, s = split_state(val)
+        st = json.loads(s) if s else st
+        if t:
+            rows.append(("assistant", t))
+    fallback = " ".join(text.split()[:8])
+    if hint == "new" and not (isinstance(st.get("branch"), dict) and st["branch"].get("new")):
+        st["branch"] = {"new": fallback, "parent": cur}   # the learner asked for a new branch
+    bid = apply_state(conn, sid, st, cur, fallback=fallback)
+    conn.execute("UPDATE messages SET branch_id=?, meta=? WHERE id=?",
+                 (bid, json.dumps({"loaded": loaded, "hint": hint}), uid))
+    conn.execute("UPDATE messages SET branch_id=? WHERE session_id=? AND branch_id IS NULL AND role='shell'", (bid, sid))
+    for i, (r, content) in enumerate(rows):
+        conn.execute("INSERT INTO messages(session_id, role, content, cost, branch_id) VALUES (?,?,?,?,?)",
+                     (sid, r, content, cost if i == len(rows) - 1 else None, bid))
+    conn.execute("UPDATE sessions SET state=?, updated=CURRENT_TIMESTAMP WHERE id=?", (json.dumps(st) if st else sess["state"], sid))
+    conn.commit()
+    emit({"t": "done", "branch": bid})
+    record(sid, "turn")
+    threading.Thread(target=librarian, args=(bid,), daemon=True).start()
+
+
+def export_turn(sid, sess, prompt, emit):
+    """The stream's "Export to vault": a one-off call that writes topic notes from the branch notes."""
+    conn = db()
+    try:
+        parts, cost = stream_claude(sess, prompt, emit)
+    except RuntimeError as e:
+        conn.execute("INSERT INTO messages(session_id, role, content) VALUES (?,?,?)", (sid, "error", str(e)))
+        conn.commit()
+        return emit({"t": "error", "error": str(e)})
+    text = "\n\n".join(split_state(v)[0] for k, v in parts if k == "text").strip()
+    conn.execute("INSERT INTO messages(session_id, role, content, cost) VALUES (?,?,?,?)",
+                 (sid, "export", text or "(done)", cost))
+    conn.commit()
+    emit({"t": "done"})
+    record(sid, "export")
+
+
+def quick_json(prompt, schema, system, model="haiku", timeout=180):
+    """A small structured call with no tools, MCP servers or skills (a few hundred tokens of overhead)."""
+    p = subprocess.run(["claude", "-p", prompt, "--model", model, "--tools", "", "--no-session-persistence",
+                        "--strict-mcp-config", "--disable-slash-commands", "--system-prompt", system,
+                        "--output-format", "json", "--json-schema", json.dumps(schema)],
+                       cwd=APP, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout)
+    d = json.loads(p.stdout)
+    if d.get("is_error") or not isinstance(d.get("structured_output"), dict):
+        raise RuntimeError(d.get("result") or p.stderr or "no structured output")
+    return d["structured_output"]
+
+
+NOTE_SCHEMA = {"type": "object", "required": ["summary", "left_off", "insights", "open_questions", "misconceptions"],
+               "properties": {"summary": {"type": "string"}, "left_off": {"type": "string"},
+                              "insights": {"type": "array", "items": {"type": "string"}},
+                              "open_questions": {"type": "array", "items": {"type": "string"}},
+                              "misconceptions": {"type": "array", "items": {"type": "string"}}}}
+LIBRARIAN = ("You keep the memory of a Socratic tutoring app. A branch is one topic thread in a learner's "
+             "continuous conversation. Update the branch's notes from its new exchanges. summary: 2-4 sentences "
+             "on what the branch covered and concluded. left_off: one line, the exact point to resume from "
+             "(the pending question or next step). insights: what the LEARNER demonstrated they understand "
+             "(not what the tutor said), max 8, keep earlier ones that still hold. open_questions: questions "
+             "raised and not yet settled, max 6. misconceptions: mistakes the learner made and corrected, max 6. "
+             "Be concrete (names, numbers, code). Reply only with the JSON.")
+
+
+def librarian(bid):
+    """Background: fold a branch's new messages into its notes, then mirror it to the vault."""
+    with librarian_lock:
+        try:
+            conn = db()
+            b = conn.execute("SELECT * FROM branches WHERE id=?", (bid,)).fetchone()
+            new = conn.execute("SELECT * FROM messages WHERE branch_id=? AND id>? AND role IN ('user','assistant','shell') "
+                               "ORDER BY id", (bid, b["upto"])).fetchall()
+            if not new:
+                return
+            lines = []
+            for m in new:
+                if m["role"] == "shell":
+                    r = json.loads(m["content"])
+                    lines.append(f"learner ran ({r.get('lang', 'sh')}): {clip(r.get('src') or r['cmd'], 600)}\n"
+                                 f"output (exit {r['code']}): {clip(r['output'], 600)}")
+                else:
+                    lines.append(f"{'learner' if m['role'] == 'user' else 'tutor'}: {clip(m['content'], 3000)}")
+            prompt = (f"Branch #{bid}: {b['title']}\n\nCurrent notes:\n"
+                      + json.dumps({"summary": b["summary"], "left_off": b["left_off"]} | branch_dict(b)["notes"], indent=1)
+                      + "\n\nNew exchanges:\n\n" + "\n\n".join(lines))
+            n = quick_json(prompt, NOTE_SCHEMA, LIBRARIAN)
+            conn.execute("UPDATE branches SET summary=?, left_off=?, notes=?, upto=? WHERE id=?",
+                         (n["summary"], n["left_off"],
+                          json.dumps({k: n[k] for k in ("insights", "open_questions", "misconceptions")}),
+                          new[-1]["id"], bid))
+            conn.commit()
+            write_branch_notes(conn)
+            write_index(conn)
+            git_commit(f"stream: notes for branch #{bid} {b['title']}")
+        except Exception as e:
+            print(f"librarian failed for branch {bid}: {e}", flush=True)
+
+
+def note_name(b):
+    return f"{b['id']} " + re.sub(r'[\\/:*?"<>|#^\[\]]', "", b["title"]).strip()[:80]
+
+
+def write_branch_notes(conn):
+    """vault/Branches/<id> <title>.md for every branch: generated from SQLite, do not edit."""
+    BRANCHES.mkdir(parents=True, exist_ok=True)
+    rows = {b["id"]: b for b in conn.execute("SELECT * FROM branches")}
+    keep = set()
+    for b in rows.values():
+        n = branch_dict(b)["notes"]
+        link = lambda i: f"[[Branches/{note_name(rows[i])}|{rows[i]['title']}]]" if i in rows else f"#{i}"
+        out = ["---", "tags: [branch]", f"status: {b['status']}", f"created: {b['created']}", "---", "",
+               f"# {b['title']}", "", "_Generated from the tutor's memory; edits here are overwritten._", ""]
+        if b["parent_id"]:
+            out += [f"Split from {link(b['parent_id'])}.", ""]
+        out += [b["summary"] or "_No summary yet._", ""]
+        if b["left_off"]:
+            out += [f"**Where we left off:** {b['left_off']}", ""]
+        for key, label in (("insights", "What I can explain"), ("misconceptions", "Misconceptions corrected"),
+                           ("open_questions", "Open questions")):
+            if n.get(key):
+                out += [f"## {label}", ""] + [f"- {x}" for x in n[key]] + [""]
+        kids = [i for i, c in rows.items() if c["parent_id"] == b["id"]]
+        lk = conn.execute("SELECT * FROM links WHERE a=? OR b=?", (b["id"], b["id"])).fetchall()
+        if kids or lk:
+            out += ["## Connections", ""] + [f"- branch: {link(i)}" for i in kids]
+            out += [f"- {l['kind']}: {link(l['b'] if l['a'] == b['id'] else l['a'])}" + (f" ({l['note']})" if l["note"] else "")
+                    for l in lk]
+            out.append("")
+        sk = conn.execute("SELECT name, level FROM skills WHERE branch_id=?", (b["id"],)).fetchall()
+        if sk:
+            out += ["## Skills", ""] + [f"- {r['name']}: {'?' if r['level'] is None else r['level']}/5" for r in sk] + [""]
+        p = BRANCHES / f"{note_name(b)}.md"
+        keep.add(p.name)
+        text = "\n".join(out)
+        if not p.exists() or p.read_text() != text:
+            p.write_text(text)
+    for p in BRANCHES.glob("*.md"):   # renamed branches leave their old note behind
+        if p.name not in keep:
+            p.unlink()
+
+
+def recall(bid):
+    conn = db()
+    b = conn.execute("SELECT * FROM branches WHERE id=?", (bid,)).fetchone()
+    if not b:
+        raise SystemExit(f"no branch #{bid}")
+    print(branch_block(b))
+    kids = conn.execute("SELECT * FROM branches WHERE parent_id=?", (bid,)).fetchall()
+    for l in conn.execute("SELECT * FROM links WHERE a=? OR b=?", (bid, bid)):
+        print(f"link: {l['kind']} #{l['a']} -> #{l['b']}")
+    for k in kids:
+        print(f"sub-branch: {branch_block(k, full=False)[2:]}")
+    print("\n## Exchanges")
+    total = 0
+    for m in conn.execute("SELECT * FROM messages WHERE branch_id=? AND role IN ('user','assistant','shell') ORDER BY id", (bid,)):
+        if m["role"] == "shell":
+            r = json.loads(m["content"])
+            line = f"learner ran: {clip(r.get('src') or r['cmd'], 400)} -> exit {r['code']}: {clip(r['output'], 400)}"
+        else:
+            line = f"{'learner' if m['role'] == 'user' else 'tutor'} ({m['created'][:16]}): {clip(m['content'], 2500)}"
+        total += len(line)
+        if total > 40000:
+            print("… (truncated; the rest is in the stream's TRANSCRIPT.md)")
+            break
+        print(line + "\n")
+
+
+def move_turn(conn, sid, msg_id, target):
+    """Refile a learner message and the replies up to the next learner message."""
+    if isinstance(target, str) and target.startswith("new:"):
+        src = conn.execute("SELECT branch_id FROM messages WHERE id=?", (msg_id,)).fetchone()
+        target = conn.execute("INSERT INTO branches(session_id, title, parent_id) VALUES (?,?,?)",
+                              (sid, target[4:].strip()[:120] or "Untitled", src and src[0])).lastrowid
+    elif not conn.execute("SELECT 1 FROM branches WHERE id=? AND session_id=?", (as_int(target), sid)).fetchone():
+        raise ValueError("no such branch")
+    nxt = conn.execute("SELECT MIN(id) FROM messages WHERE session_id=? AND role='user' AND id>?", (sid, msg_id)).fetchone()[0]
+    conn.execute("UPDATE messages SET branch_id=? WHERE session_id=? AND id>=? AND id<?",
+                 (as_int(target), sid, msg_id, nxt or 1 << 62))
+    conn.commit()
+    return as_int(target)
+
+
+SPLIT_SCHEMA = {"type": "object", "required": ["branches", "skills"], "properties": {
+    "branches": {"type": "array", "items": {"type": "object",
+        "required": ["key", "title", "parent", "turns", "status"] + NOTE_SCHEMA["required"],
+        "properties": {"key": {"type": "string"}, "title": {"type": "string"},
+                       "parent": {"type": ["string", "null"]},
+                       "turns": {"type": "array", "items": {"type": "integer"}},
+                       "status": {"type": "string", "enum": ["open", "paused", "resolved"]}} | NOTE_SCHEMA["properties"]}},
+    "links": {"type": "array", "items": {"type": "object", "required": ["from", "to", "kind"], "properties": {
+        "from": {"type": "string"}, "to": {"type": "string"},
+        "kind": {"type": "string", "enum": ["relates", "prereq", "contrasts", "example"]}}}},
+    "skills": {"type": "array", "items": {"type": "object", "required": ["name", "key"], "properties": {
+        "name": {"type": "string"}, "level": {"type": ["integer", "null"]}, "key": {"type": "string"}}}}}}
+
+
+def import_session(old_sid):
+    """Copy an old session into the stream, split into branches by one Claude call."""
+    conn = db()
+    stream = ensure_stream(conn)
+    old = conn.execute("SELECT * FROM sessions WHERE id=?", (old_sid,)).fetchone()
+    if not old or old["kind"] == "stream":
+        raise SystemExit("no such (non-stream) session")
+    msgs = conn.execute("SELECT * FROM messages WHERE session_id=? ORDER BY id", (old_sid,)).fetchall()
+    users = [m for m in msgs if m["role"] == "user"]
+    if not users:
+        raise SystemExit("nothing to import")
+    convo, n = [], -1
+    for m in msgs:
+        if m["role"] == "user":
+            n += 1
+            convo.append(f"=== turn {n} ===\nlearner: {clip(m['content'], 1500)}")
+        elif m["role"] == "assistant":
+            convo.append(f"tutor: {clip(m['content'], 2000)}")
+    prompt = (f"Session \"{old['title']}\". Skill map at the end: {old['state'] or 'none'}\n\n"
+              "Split this tutoring conversation into topic branches: a new branch wherever the learner pivoted "
+              "to a different question or concept; sub-topics get a parent. Every turn number belongs to exactly "
+              "one branch. Prefer 3-10 branches with short concrete titles. Give each branch its notes (summary, "
+              "left_off, insights the learner demonstrated, open_questions, misconceptions), links between "
+              "branches, and map each skill-map skill to the branch it belongs to (keep its level).\n\n"
+              + "\n\n".join(convo))
+    print(f"splitting {len(users)} turns with Claude…", flush=True)
+    res = quick_json(prompt, SPLIT_SCHEMA, "You organize tutoring transcripts. " + LIBRARIAN.split(". ", 1)[1],
+                     model="sonnet", timeout=600)
+    ids, of_turn = {}, {}
+    for b in res["branches"]:
+        ids[b["key"]] = conn.execute(
+            "INSERT INTO branches(session_id, title, status, summary, left_off, notes, created) VALUES (?,?,?,?,?,?,?)",
+            (stream["id"], b["title"][:120], b["status"],
+             b["summary"] + f" (Imported from session \"{old['title']}\"; code in {old['workspace']}.)", b["left_off"],
+             json.dumps({k: b[k] for k in ("insights", "open_questions", "misconceptions")}), old["created"])).lastrowid
+        for t in b["turns"]:
+            of_turn[t] = ids[b["key"]]
+    for b in res["branches"]:
+        if b.get("parent") in ids and ids[b["parent"]] != ids[b["key"]]:
+            conn.execute("UPDATE branches SET parent_id=? WHERE id=?", (ids[b["parent"]], ids[b["key"]]))
+    for l in res.get("links") or []:
+        if l["from"] in ids and l["to"] in ids and l["from"] != l["to"]:
+            conn.execute("INSERT OR IGNORE INTO links(a, b, kind) VALUES (?,?,?)", (ids[l["from"]], ids[l["to"]], l["kind"]))
+    for k in res["skills"]:
+        if k["key"] in ids:
+            conn.execute("INSERT OR REPLACE INTO skills(name, level, branch_id) VALUES (?,?,?)",
+                         (k["name"][:80], k.get("level"), ids[k["key"]]))
+    first = next(iter(ids.values()))
+    n, bid, last = -1, first, 0
+    for m in msgs:
+        if m["role"] == "user":
+            n += 1
+            bid = of_turn.get(n, bid)
+        last = conn.execute("INSERT INTO messages(session_id, role, content, cost, created, branch_id) VALUES (?,?,?,?,?,?)",
+                            (stream["id"], m["role"], m["content"], m["cost"], m["created"], bid)).lastrowid
+    conn.execute("UPDATE branches SET upto=?, updated=CURRENT_TIMESTAMP WHERE session_id=?", (last, stream["id"]))
+    conn.commit()
+    write_branch_notes(conn)
+    record(stream["id"], f"import session {old['title']}")
+    print(f"imported {len(msgs)} messages into {len(ids)} branches:")
+    for b in res["branches"]:
+        print(f"  #{ids[b['key']]} {b['title']} ({len(b['turns'])} turns, {b['status']})")
+
+
+def stream_export_prompt(workspace):
+    return f"""Update the Obsidian vault at {ROOT}/vault from the stream (pause tutoring for this turn).
+
+The tutor's memory already mirrors every branch to `vault/Branches/` (generated; do not edit those).
+For each core concept the learner has worked on (see the branch notes and the skill map), create or
+update `{ROOT}/vault/Topics/<Concept>.md`: a short evergreen note in your own words, with frontmatter
+`summary: <one line, under 120 chars>` (it feeds vault/INDEX.md), what the learner can now explain,
+misconceptions corrected, and [[wikilinks]] to the branch notes it draws on. Check vault/INDEX.md for
+existing topics first. Merge into existing notes instead of duplicating, and keep what is there.
+Make sure `{workspace}/RUN.md` is complete.
+
+Reply with only the list of files you wrote. Do not include a state block."""
+
+
 class Handler(BaseHTTPRequestHandler):
     def send(self, code, body, ctype="application/json"):
         data = body if isinstance(body, bytes) else json.dumps(body).encode()
@@ -552,7 +1074,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, json.loads(LIMITS.read_text()) if LIMITS.exists() else {})
         conn = db()
         if parts == ["api", "sessions"]:
-            rows = conn.execute("SELECT id, title, state, updated FROM sessions ORDER BY updated DESC")
+            ensure_stream(conn)
+            rows = conn.execute("SELECT id, title, state, updated, kind FROM sessions "
+                                "ORDER BY kind='stream' DESC, updated DESC")
             return self.send(200, [dict(r) | {"busy": r["id"] in busy} for r in rows])
         if len(parts) >= 5 and parts[:2] == ["api", "sessions"] and parts[3] == "ws":
             sess = conn.execute("SELECT workspace FROM sessions WHERE id=?", (int(parts[2]),)).fetchone()
@@ -572,11 +1096,17 @@ class Handler(BaseHTTPRequestHandler):
             sess = conn.execute("SELECT * FROM sessions WHERE id=?", (sid,)).fetchone()
             if not sess:
                 return self.send(404, {"error": "no such session"})
-            msgs = conn.execute("SELECT role, content, cost, created FROM messages "
+            msgs = conn.execute("SELECT id, role, content, cost, created, branch_id, meta FROM messages "
                                 "WHERE session_id=? ORDER BY id", (sid,))
             cost = conn.execute("SELECT SUM(cost) FROM messages WHERE session_id=?", (sid,)).fetchone()[0]
-            return self.send(200, dict(sess) | {"busy": sid in busy, "cost": cost or 0,
-                                                "messages": [dict(m) for m in msgs]})
+            out = dict(sess) | {"busy": sid in busy, "cost": cost or 0, "messages": [dict(m) for m in msgs]}
+            if sess["kind"] == "stream":
+                out["branches"] = [branch_dict(b) for b in conn.execute(
+                    "SELECT * FROM branches WHERE session_id=? ORDER BY updated DESC", (sid,))]
+                out["links"] = [dict(l) for l in conn.execute(
+                    "SELECT l.* FROM links l JOIN branches b ON b.id=l.a WHERE b.session_id=?", (sid,))]
+                out["skills"] = [dict(k) for k in conn.execute("SELECT * FROM skills ORDER BY name")]
+            return self.send(200, out)
         self.send(404, {"error": "not found"})
 
     def stream(self, sid, fn):
@@ -628,14 +1158,44 @@ class Handler(BaseHTTPRequestHandler):
                 text = (body.get("text") or "").strip()
                 if not text:
                     return self.send(400, {"error": "empty message"})
+                if sess["kind"] == "stream":
+                    hint = body.get("branch")
+                    hint = "new" if hint == "new" else as_int(hint)
+                    return self.stream(sid, lambda emit: stream_turn(sid, text, hint, emit))
                 prompt = with_shell_context(conn, sid, text)
                 return self.stream(sid, lambda emit: turn(sid, "assistant", prompt, text, emit))
+            if parts[3] == "move" and sess["kind"] == "stream":
+                body = self.body()
+                try:
+                    bid = move_turn(conn, sid, int(body["msg"]), body["branch"])
+                except (KeyError, ValueError) as e:
+                    return self.send(400, {"error": str(e)})
+                write_branch_notes(conn)
+                record(sid, f"moved a turn to branch #{bid}")
+                threading.Thread(target=librarian, args=(bid,), daemon=True).start()
+                return self.send(200, {"branch": bid})
+            if parts[3] == "branch" and sess["kind"] == "stream":
+                body = self.body()
+                bid = as_int(body.get("id"))
+                if body.get("status") in ("open", "paused", "resolved"):
+                    conn.execute("UPDATE branches SET status=? WHERE id=? AND session_id=?", (body["status"], bid, sid))
+                if (body.get("title") or "").strip():
+                    conn.execute("UPDATE branches SET title=? WHERE id=? AND session_id=?",
+                                 (body["title"].strip()[:120], bid, sid))
+                conn.commit()
+                write_branch_notes(conn)
+                record(sid, f"branch #{bid} {body.get('status') or 'renamed'}")
+                return self.send(200, {"ok": True})
             if parts[3] == "board":
                 save_board(sess, self.body())
                 return self.send(200, {"ok": True})
             if parts[3] == "export":
                 (VAULT / "Sessions").mkdir(parents=True, exist_ok=True)
                 (VAULT / "Topics").mkdir(parents=True, exist_ok=True)
+                if sess["kind"] == "stream":
+                    prompt = stream_export_prompt(sess["workspace"])
+                    sess = dict(sess) | {"kind": "export"}   # one-off call: no memory needed, no resume
+                    return self.stream(sid, lambda emit: export_turn(sid, sess, prompt, emit))
                 prompt = export_prompt(sess["title"], sess["workspace"])
                 return self.stream(sid, lambda emit: turn(sid, "export", prompt, None, emit))
             if parts[3] == "shell":
@@ -672,7 +1232,8 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("cmd", nargs="?", default="serve",
-                    choices=["serve", "register", "export-instructions", "adopt", "search", "index"])
+                    choices=["serve", "register", "export-instructions", "adopt", "search", "index",
+                             "recall", "import-session"])
     ap.add_argument("dir", nargs="*", help="adopt: experiment directory; search: terms")
     ap.add_argument("--title", default="Untitled")
     ap.add_argument("--state", help="skill-map JSON, same shape as the <state> block")
@@ -685,6 +1246,10 @@ if __name__ == "__main__":
         search(a.dir)
     elif a.cmd == "index":
         write_index(db())
+    elif a.cmd == "recall":
+        recall(int(a.dir[0].lstrip("#")))
+    elif a.cmd == "import-session":
+        import_session(int(a.dir[0]))
     elif a.cmd == "register":
         if not a.sid:
             raise SystemExit("no --sid and CLAUDE_CODE_SESSION_ID is unset")
@@ -697,7 +1262,7 @@ if __name__ == "__main__":
         (VAULT / "Topics").mkdir(parents=True, exist_ok=True)
         print(export_prompt(row["title"], row["workspace"]))
     else:
-        db().close()
+        ensure_stream(db()).keys()
         threading.Thread(target=autosave, daemon=True).start()
         print(f"tutor on http://{HOST}:{PORT}  (default cwd for Claude: {ROOT})", flush=True)
         ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()
