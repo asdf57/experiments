@@ -114,7 +114,20 @@ def db():
             updated TEXT DEFAULT CURRENT_TIMESTAMP
         );
         CREATE INDEX IF NOT EXISTS messages_branch ON messages(branch_id);
+        CREATE TABLE IF NOT EXISTS reviews (       -- every graded recall, to measure retention over time
+            id INTEGER PRIMARY KEY,
+            branch_id INTEGER NOT NULL REFERENCES branches(id),
+            grade TEXT NOT NULL,                   -- again | hard | good | easy
+            was_due INTEGER NOT NULL,              -- 1 = scheduled review, 0 = recalled early
+            stability_before REAL, stability_after REAL,
+            at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
     """)
+    if "due" not in [r[1] for r in conn.execute("PRAGMA table_info(branches)")]:
+        conn.execute("ALTER TABLE branches ADD COLUMN stability REAL")   # days until recall gets shaky
+        conn.execute("ALTER TABLE branches ADD COLUMN due TEXT")         # next review (UTC 'YYYY-MM-DD HH:MM:SS')
+        conn.execute("ALTER TABLE branches ADD COLUMN reps INTEGER NOT NULL DEFAULT 0")
+        conn.execute("ALTER TABLE branches ADD COLUMN lapses INTEGER NOT NULL DEFAULT 0")
     return conn
 
 
@@ -396,6 +409,11 @@ def write_transcript(conn, sid):
            f"state: {sess['state'] or 'null'}\n---\n\n# {sess['title']}\n"]
     titles = {b["id"]: b["title"] for b in conn.execute("SELECT id, title FROM branches WHERE session_id=?", (sid,))}
     for m in conn.execute("SELECT role, content, created, branch_id FROM messages WHERE session_id=? ORDER BY id", (sid,)):
+        if m["role"] == "review":
+            r = json.loads(m["content"])
+            out.append(f"> [!question]- Review ({r.get('grade')}): {r.get('question')}\n> **You:** {r.get('answer') or '(did not know)'}"
+                       f"\n>\n> {r.get('feedback')}\n")
+            continue
         if m["role"] in ("tool", "shell"):
             r = json.loads(m["content"])
             head = (f"Tutor ran {r['name']}: `{json.dumps(r['input'])[:150]}`" if m["role"] == "tool"
@@ -650,6 +668,77 @@ def current_branch(conn, sid):
     return row[0] if row else None
 
 
+# Spaced review, Anki-style: one schedule per branch (what the learner showed they understand there).
+# The tutor asks one recall question at a time and grades it in its <state>; the interval grows on
+# success and shrinks on a lapse. Grades: again (couldn't recall) | hard | good | easy.
+GROWTH = {"again": 0.4, "hard": 1.3, "good": 2.5, "easy": 3.5}
+
+
+def review(conn, bid, grade):
+    b = conn.execute("SELECT * FROM branches WHERE id=?", (bid,)).fetchone()
+    if not b or grade not in GROWTH:
+        return
+    was_due = bool(b["due"]) and conn.execute("SELECT ? <= datetime('now')", (b["due"],)).fetchone()[0]
+    s0 = b["stability"] or 1.0
+    # recalling early is weaker evidence: only full growth when the review was actually due
+    g = GROWTH[grade] if was_due or grade == "again" else 1 + (GROWTH[grade] - 1) * 0.4
+    s1 = min(365.0, max(0.5, s0 * g))
+    conn.execute("UPDATE branches SET stability=?, due=datetime('now', ?), reps=reps+1, lapses=lapses+? WHERE id=?",
+                 (s1, f"+{max(1.0, s1) if grade == 'again' else s1:.3f} days", int(grade == "again"), bid))
+    conn.execute("INSERT INTO reviews(branch_id, grade, was_due, stability_before, stability_after) VALUES (?,?,?,?,?)",
+                 (bid, grade, int(was_due), s0, s1))
+
+
+def due_branches(conn, sid, q=frozenset(), cur=None, limit=3):
+    """Due branches, most relevant to the current message first, then most overdue."""
+    rows = conn.execute("SELECT *, (julianday('now') - julianday(due)) AS late FROM branches "
+                        "WHERE session_id=? AND due IS NOT NULL AND due <= datetime('now') AND id IS NOT ?",
+                        (sid, cur)).fetchall()
+    def score(b):
+        rel = len(q & words(b["title"] + " " + b["summary"] + " " + b["notes"]))
+        return rel * 2 + b["late"] / (b["stability"] or 1)
+    return sorted(rows, key=score, reverse=True)[:limit]
+
+
+REVIEWER = ("You write and grade recall questions for a learner's spaced review in a Socratic tutoring app. "
+            "The learner is an adult programmer. Be concrete and short.")
+
+
+def review_question(conn, sid, early=False, skip=()):
+    """The next review card for the focused Review dialog: one recall question about one branch."""
+    skip = {as_int(i) for i in skip}
+    b = next((x for x in due_branches(conn, sid, limit=1000) if x["id"] not in skip), None)
+    if not b and early:   # nothing due: the branches that will be due soonest
+        b = next((x for x in conn.execute("SELECT * FROM branches WHERE session_id=? AND due IS NOT NULL "
+                                          "ORDER BY due", (sid,)) if x["id"] not in skip), None)
+    if not b:
+        return None
+    past = [json.loads(m["content"]).get("question", "") for m in conn.execute(
+        "SELECT content FROM messages WHERE branch_id=? AND role='review' ORDER BY id DESC LIMIT 4", (b["id"],))]
+    n = branch_dict(b)["notes"]
+    prompt = (f"Topic thread: {b['title']}\nSummary: {b['summary']}\n"
+              f"What the learner showed they understand: {json.dumps(n.get('insights', []))}\n"
+              f"Misconceptions they corrected: {json.dumps(n.get('misconceptions', []))}\n"
+              f"Questions already used in earlier reviews (ask something different): {json.dumps(past)}\n\n"
+              "Write ONE recall question the learner must answer from memory in a few sentences. It should "
+              "make them retrieve and explain an idea (why or how, or a prediction about a concrete case), not "
+              "recognize a definition. Target a misconception they corrected if there is one. No hints in the "
+              "question. answer_key: the essential points a good answer contains.")
+    q = quick_json(prompt, {"type": "object", "required": ["question", "answer_key"], "properties": {
+        "question": {"type": "string"}, "answer_key": {"type": "string"}}}, REVIEWER, model="sonnet")
+    due_n = conn.execute("SELECT COUNT(*) FROM branches WHERE session_id=? AND due <= datetime('now')", (sid,)).fetchone()[0]
+    return {"branch": b["id"], "title": b["title"], "due": due_n, "stability": b["stability"] or 1} | q
+
+
+def review_feedback(question, key, answer):
+    prompt = (f"Question: {question}\nAnswer key: {key}\nLearner's answer: {answer or '(no answer: they did not know)'}\n\n"
+              "Give feedback in 2-4 sentences: what they got right, what is missing or wrong, and the key idea "
+              "stated plainly so they remember it. Suggest a grade: again (wrong, missing or did not know), hard "
+              "(partly right or needed effort), good (correct), easy (correct, complete and fluent).")
+    return quick_json(prompt, {"type": "object", "required": ["feedback", "grade"], "properties": {
+        "feedback": {"type": "string"}, "grade": {"type": "string", "enum": list(GROWTH)}}}, REVIEWER, model="sonnet")
+
+
 def build_context(conn, sid, text, hint):
     """The tutor's memory for one turn. Returns (context text, ids of branches loaded in full)."""
     branches = {b["id"]: b for b in conn.execute("SELECT * FROM branches WHERE session_id=? ORDER BY updated DESC", (sid,))}
@@ -691,6 +780,22 @@ def build_context(conn, sid, text, hint):
                 branch_block(branches[cur]), ""]
     if related:
         out += ["## Possibly related branches"] + [branch_block(branches[i]) + "\n" for i in related]
+    due = due_branches(conn, sid, q, cur)
+    ndue = conn.execute("SELECT COUNT(*) FROM branches WHERE session_id=? AND due <= datetime('now')", (sid,)).fetchone()[0]
+    if due:
+        out += [f"## Due for review ({ndue} due; the most relevant {len(due)} shown)",
+                "The learner reviews these in a separate focused Review mode; do NOT quiz them on these in the "
+                "stream. Only if their current question directly builds on one of them, ask them to recall that "
+                "conclusion first (one line), and grade it in `reviews` once they answer."]
+        for b in due:
+            n = branch_dict(b)["notes"]
+            out.append(f"- #{b['id']} {b['title']} (interval {b['stability'] or 1:.1f} days, "
+                       f"{b['late']:.1f} days overdue, {b['reps']} reviews, {b['lapses']} lapses)")
+            for x in (n.get("insights") or [])[:5]:
+                out.append(f"    - showed: {x}")
+            for x in (n.get("misconceptions") or [])[:3]:
+                out.append(f"    - once believed: {x}")
+        out.append("")
     sk = conn.execute("SELECT name, level, branch_id FROM skills ORDER BY updated DESC LIMIT 80").fetchall()
     if sk:
         out += ["## Skill map (name: level, branch)"] + [
@@ -743,6 +848,9 @@ def apply_state(conn, sid, st, cur, fallback="General"):
         kind = l.get("kind") if l.get("kind") in ("relates", "prereq", "contrasts", "example") else "relates"
         if a != to and exists(a) and exists(to):
             conn.execute("INSERT OR IGNORE INTO links(a, b, kind, note) VALUES (?,?,?,?)", (a, to, kind, l.get("note")))
+    for r in st.get("reviews") or []:
+        if exists(as_int(r.get("branch"))):
+            review(conn, as_int(r.get("branch")), str(r.get("grade", "")).lower())
     for k in st.get("skills") or []:
         if not k.get("name"):
             continue
@@ -866,6 +974,8 @@ def librarian(bid):
                          (n["summary"], n["left_off"],
                           json.dumps({k: n[k] for k in ("insights", "open_questions", "misconceptions")}),
                           new[-1]["id"], bid))
+            if n["insights"] and b["due"] is None:   # something to remember now: first review tomorrow
+                conn.execute("UPDATE branches SET stability=1, due=datetime('now', '+1 day') WHERE id=?", (bid,))
             conn.commit()
             write_branch_notes(conn)
             write_index(conn)
@@ -1028,6 +1138,9 @@ def import_session(old_sid):
         last = conn.execute("INSERT INTO messages(session_id, role, content, cost, created, branch_id) VALUES (?,?,?,?,?,?)",
                             (stream["id"], m["role"], m["content"], m["cost"], m["created"], bid)).lastrowid
     conn.execute("UPDATE branches SET upto=?, updated=CURRENT_TIMESTAMP WHERE session_id=?", (last, stream["id"]))
+    # what the learner already showed goes on the review schedule, first review tomorrow
+    conn.execute("UPDATE branches SET stability=1, due=datetime('now', '+1 day') WHERE session_id=? AND due IS NULL "
+                 "AND json_array_length(json_extract(notes, '$.insights')) > 0", (stream["id"],))
     conn.commit()
     write_branch_notes(conn)
     record(stream["id"], f"import session {old['title']}")
@@ -1106,6 +1219,11 @@ class Handler(BaseHTTPRequestHandler):
                 out["links"] = [dict(l) for l in conn.execute(
                     "SELECT l.* FROM links l JOIN branches b ON b.id=l.a WHERE b.session_id=?", (sid,))]
                 out["skills"] = [dict(k) for k in conn.execute("SELECT * FROM skills ORDER BY name")]
+                out["now"] = conn.execute("SELECT datetime('now')").fetchone()[0]
+                r = conn.execute("SELECT COUNT(*), SUM(grade != 'again'), SUM(was_due), SUM(was_due AND grade != 'again') "
+                                 "FROM reviews r JOIN branches b ON b.id=r.branch_id "
+                                 "WHERE b.session_id=? AND r.at > datetime('now', '-30 days')", (sid,)).fetchone()
+                out["review_stats"] = {"n": r[0], "ok": r[1] or 0, "due_n": r[2] or 0, "due_ok": r[3] or 0}
             return self.send(200, out)
         self.send(404, {"error": "not found"})
 
@@ -1174,6 +1292,27 @@ class Handler(BaseHTTPRequestHandler):
                 record(sid, f"moved a turn to branch #{bid}")
                 threading.Thread(target=librarian, args=(bid,), daemon=True).start()
                 return self.send(200, {"branch": bid})
+            if parts[3] == "review" and sess["kind"] == "stream":
+                body = self.body()
+                try:
+                    if body.get("op") == "next":
+                        return self.send(200, review_question(conn, sid, bool(body.get("early")), body.get("skip") or [])
+                                         or {"done": True})
+                    if body.get("op") == "check":
+                        return self.send(200, review_feedback(body["question"], body.get("key", ""), body.get("answer", "")))
+                    if body.get("op") == "grade":
+                        bid = as_int(body.get("branch"))
+                        review(conn, bid, body["grade"])
+                        conn.execute("INSERT INTO messages(session_id, role, content, branch_id) VALUES (?,?,?,?)",
+                                     (sid, "review", json.dumps({k: body.get(k) for k in
+                                      ("question", "answer", "feedback", "grade", "suggested")}), bid))
+                        conn.commit()
+                        b = conn.execute("SELECT stability, due FROM branches WHERE id=?", (bid,)).fetchone()
+                        record(sid, f"review #{bid}: {body['grade']}")
+                        return self.send(200, {"stability": b["stability"], "due": b["due"]})
+                except (RuntimeError, subprocess.TimeoutExpired, json.JSONDecodeError, KeyError) as e:
+                    return self.send(500, {"error": f"review failed: {e}"})
+                return self.send(400, {"error": "unknown review op"})
             if parts[3] == "branch" and sess["kind"] == "stream":
                 body = self.body()
                 bid = as_int(body.get("id"))

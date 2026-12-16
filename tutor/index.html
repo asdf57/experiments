@@ -238,6 +238,34 @@
   .item.stream .t { color: var(--accent); }
   #side .group { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); padding: 12px 16px 4px; }
   #mapbtn { display: none; }
+  /* review: a focused dialog, one recall question at a time */
+  .revbox { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-bottom: 14px; font-size: 13px; }
+  .revbox .row { display: flex; align-items: center; gap: 8px; }
+  .revbox .row b { font-size: 18px; }
+  .revbox button { margin-left: auto; padding: 3px 12px; }
+  .revbox .st { font-size: 11px; color: var(--muted); margin-top: 4px; }
+  .tree .due { font-size: 10px; color: var(--warn); flex: none; }
+  #revdlg { width: min(720px, calc(100vw - 24px)); padding: 0; }
+  #revdlg .rv { padding: 22px 26px 18px; display: flex; flex-direction: column; gap: 12px; min-height: 340px; }
+  #revdlg .top { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--muted); }
+  #revdlg .top .x { margin-left: auto; padding: 2px 10px; }
+  #revdlg .q { font-size: 18px; line-height: 1.5; }
+  #revdlg textarea { min-height: 130px; resize: vertical; font-size: 15px; }
+  #revdlg .acts { display: flex; gap: 8px; align-items: center; }
+  #revdlg .acts .sp { flex: 1; }
+  #revdlg .fb { background: var(--panel); border-radius: 8px; padding: 10px 14px; }
+  #revdlg .mine { font-size: 13px; color: var(--muted); white-space: pre-wrap; }
+  #revdlg .grades { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  #revdlg .grades button { display: flex; flex-direction: column; align-items: center; padding: 8px 4px; line-height: 1.3; }
+  #revdlg .grades button small { font-size: 11px; color: var(--muted); }
+  #revdlg .grades button.sug { outline: 2px solid var(--accent); outline-offset: 1px; }
+  #revdlg .grades button.again { color: var(--err); }
+  #revdlg .center { margin: auto; text-align: center; color: var(--muted); }
+  #revdlg .center b { display: block; font-size: 18px; color: var(--text); margin-bottom: 6px; }
+  details.card.review { border-color: var(--line); }
+  details.card.review .g-again { color: var(--err); } details.card.review .g-hard { color: var(--warn); }
+  details.card.review .rb { padding: 8px 10px; border-top: 1px solid var(--line); font-size: 13px; }
+  details.card.review .rb p { margin: 0 0 6px; }
   @media (max-width: 960px) {
     #map { display: none; }
     #mapbtn { display: inline-block; }
@@ -265,6 +293,7 @@
     <code>~/dev/experiments/sessions/</code>.</div>
 </main>
 
+<dialog id="revdlg"><div class="rv" id="rv"></div></dialog>
 <dialog id="dlg">
   <form method="dialog" id="newform">
     <strong>New tutoring session</strong>
@@ -401,6 +430,11 @@ function renderMsg(m) {
     // a scratch cell (or a block no longer on screen): show it where it was first run
     return `<div class="msg scratch"><div class="who">you · ${CELL_NAMES[r.lang] || r.lang} cell</div>${cellHtml(r.cell, r.lang, r.src, {scratch: true})}</div>`;
   }
+  if (m.role === 'review') {
+    const r = JSON.parse(m.content), b = branchById(m.branch_id);
+    return `<details class="card review"><summary>↻ <b>reviewed</b> ${b ? esc(b.title) : 'a branch'} · <span class="g-${esc(r.grade)}">${esc(r.grade)}</span></summary>
+      <div class="rb"><p><b>Q:</b> ${esc(r.question)}</p><p><b>You:</b> ${esc(r.answer || '(didn’t know)')}</p><p>${esc(r.feedback || '')}</p></div></details>`;
+  }
   if (m.role === 'user' && session?.kind === 'stream') {
     let recalled = '';
     try {
@@ -451,6 +485,7 @@ function renderBranches(s) {
     const ch = (kids.get(b.id) || []).sort((x, y) => order[x.status] - order[y.status] || y.updated.localeCompare(x.updated));
     return `<div class="br ${b.status} ${b.id === cur ? 'cur' : ''} ${b.id === branchFilter ? 'sel' : ''}" data-b="${b.id}" style="--h:${hue(b.id)}">
       <div class="row1"><i class="dot ${b.status}" title="${b.status}"></i><span class="bt">${esc(b.title)}</span>
+        ${b.due && b.due <= s.now ? '<span class="due" title="due for review">↻ due</span>' : ''}
         <span class="acts"><button data-act="continue" title="Your next message continues this branch">Continue</button>
           <button data-act="${b.status === 'resolved' ? 'open' : 'resolved'}" title="${b.status === 'resolved' ? 'Reopen' : 'Mark resolved'}">${b.status === 'resolved' ? '↺' : '✓'}</button></span></div>
       ${b.left_off ? `<div class="lo" title="${esc(b.left_off)}">${esc(b.left_off)}</div>` : ''}
@@ -460,7 +495,14 @@ function renderBranches(s) {
   const roots = (kids.get(0) || []).sort((x, y) => order[x.status] - order[y.status] || y.updated.localeCompare(x.updated));
   const focus = branchFilter ?? cur;
   const sk = s.skills.filter(k => focus == null || subtree(focus, s).has(k.branch_id));
-  return `<h3>Branches</h3>` + (roots.length ? `<div class="tree">${roots.map(row).join('')}</div>`
+  const due = s.branches.filter(b => b.due && b.due <= s.now);
+  const next = s.branches.filter(b => b.due && b.due > s.now).sort((x, y) => x.due.localeCompare(y.due))[0];
+  const st = s.review_stats || {};
+  const revbox = `<div class="revbox"><div class="row">${due.length ? `<b>${due.length}</b> due for review` :
+      'Nothing due'}<button class="${due.length ? 'primary' : ''}" data-review>${due.length ? 'Review' : 'Review early'}</button></div>
+    <div class="st">${next ? `next: ${esc(next.title)} ${relTime(next.due, s.now)}` : due.length ? '' : 'Branches join the schedule once you’ve shown you understand them.'}
+    ${st.n ? `<br>last 30 days: recalled ${st.ok}/${st.n}` : ''}</div></div>`;
+  return revbox + `<h3>Branches</h3>` + (roots.length ? `<div class="tree">${roots.map(row).join('')}</div>`
       : '<div class="legend">Ask anything. The tutor files each turn under a branch and starts new ones when you pivot.</div>') +
     `<h3 class="sk">Skills${focus != null && branchById(focus) ? ` · ${esc(branchById(focus).title)}` : ''}</h3>` +
     (sk.length ? sk.map(k => `<div class="skill"><div class="row"><span class="n">${esc(k.name)}</span><span>${k.level == null ? '?' : k.level}/5</span></div>
@@ -484,6 +526,86 @@ async function branchAction(id, act) {
   if (act === 'filter') return setFilter(branchFilter === id ? null : id);
   await api(`/api/sessions/${current}/branch`, {id, status: act});
   paint(await api('/api/sessions/' + current));
+}
+function relTime(when, now) {
+  const d = (Date.parse(when.replace(' ', 'T') + 'Z') - Date.parse(now.replace(' ', 'T') + 'Z')) / 864e5;
+  return d < 1 / 24 ? 'in under an hour' : d < 1 ? `in ${Math.round(d * 24)}h` : `in ${d < 10 ? d.toFixed(1) : Math.round(d)} days`;
+}
+const GROWTH = {again: 0.4, hard: 1.3, good: 2.5, easy: 3.5};
+const fmtDays = d => d < 1 ? `${Math.max(1, Math.round(d * 24))}h` : d < 30 ? `${+d.toFixed(1)}d` : `${Math.round(d / 30)}mo`;
+const rv = {card: null, answer: '', fb: null, skip: [], done: 0, early: false, busy: false};
+async function openReview(early = false) {
+  Object.assign(rv, {card: null, fb: null, skip: [], done: 0, early});
+  $('#revdlg').showModal();
+  nextCard();
+}
+function rvRender(html) { $('#rv').innerHTML = html; }
+function rvTop() {
+  const c = rv.card;
+  return `<div class="top">${c ? `<span class="chip" style="--h:${hue(c.branch)}">⑂ <span>${esc(c.title)}</span></span>
+    <span>${rv.done} done · ${c.due} due</span>` : '<span>Review</span>'}<button class="x" data-rv="close" title="Close (Esc)">Close</button></div>`;
+}
+async function nextCard() {
+  rv.card = null; rv.fb = null;
+  rvRender(rvTop() + '<div class="center">Preparing a question…</div>');
+  let c;
+  try { c = await api(`/api/sessions/${current}/review`, {op: 'next', early: rv.early, skip: rv.skip}); }
+  catch (e) { return rvRender(rvTop() + `<div class="center"><b>Couldn’t make a question</b>${esc(e.message)}</div>`); }
+  if (c.done) {
+    return rvRender(rvTop() + `<div class="center"><b>${rv.done ? 'All caught up' : 'Nothing due'}</b>
+      ${rv.done ? `You reviewed ${rv.done} branch${rv.done === 1 ? '' : 'es'}.` : 'No branch is due for review right now.'}
+      ${rv.early || rv.done ? '' : '<p><button data-rv="early">Review early anyway</button></p>'}</div>`);
+  }
+  rv.card = c;
+  rvRender(rvTop() + `<div class="q">${md(c.question)}</div>
+    <textarea id="rvans" placeholder="Answer from memory, in your own words…"></textarea>
+    <div class="acts"><button data-rv="skip" title="Leave this one for later">Skip</button><span class="sp"></span>
+      <button data-rv="dunno">I don’t know</button><button class="primary" data-rv="check" title="Ctrl+Enter">Check</button></div>`);
+  $('#rvans').focus();
+}
+async function checkAnswer(dunno) {
+  const c = rv.card, ans = dunno ? '' : $('#rvans').value.trim();
+  if (!c || rv.busy || (!dunno && !ans)) return;
+  rv.busy = true;
+  rv.answer = ans;
+  rvRender(rvTop() + `<div class="q">${md(c.question)}</div><div class="mine">${esc(ans || '(didn’t know)')}</div><div class="center">Checking…</div>`);
+  try { rv.fb = await api(`/api/sessions/${current}/review`, {op: 'check', question: c.question, key: c.answer_key, answer: ans}); }
+  catch (e) { rv.fb = {feedback: 'Could not check automatically: ' + e.message + '\n\nAnswer key: ' + c.answer_key, grade: ''}; }
+  finally { rv.busy = false; }
+  const s = c.stability || 1;
+  rvRender(rvTop() + `<div class="q">${md(c.question)}</div><div class="mine">${esc(ans || '(didn’t know)')}</div>
+    <div class="fb">${md(rv.fb.feedback)}</div>
+    <div class="grades">${Object.keys(GROWTH).map((g, i) => `<button class="${g} ${rv.fb.grade === g ? 'sug' : ''}" data-grade="${g}"
+      title="Key ${i + 1}${rv.fb.grade === g ? ' · suggested' : ''}">${g}<small>${g === 'again' ? '1d' : fmtDays(s * GROWTH[g])}</small></button>`).join('')}</div>`);
+}
+async function gradeCard(g) {
+  const c = rv.card;
+  if (!c || !rv.fb || rv.busy) return;
+  rv.busy = true;
+  try {
+    await api(`/api/sessions/${current}/review`, {op: 'grade', branch: c.branch, grade: g, question: c.question,
+      answer: rv.answer, feedback: rv.fb.feedback, suggested: rv.fb.grade});
+    rv.done++;
+  } catch (e) { alert(e.message); }
+  finally { rv.busy = false; }
+  nextCard();
+}
+function initReview() {
+  const d = $('#revdlg');
+  d.onclick = e => {
+    const a = e.target.closest('[data-rv]')?.dataset.rv, g = e.target.closest('[data-grade]')?.dataset.grade;
+    if (a === 'close') d.close();
+    else if (a === 'early') { rv.early = true; nextCard(); }
+    else if (a === 'skip') { rv.skip.push(rv.card.branch); nextCard(); }
+    else if (a === 'check') checkAnswer(false);
+    else if (a === 'dunno') checkAnswer(true);
+    else if (g) gradeCard(g);
+  };
+  d.onkeydown = e => {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && e.target.id === 'rvans') { e.preventDefault(); checkAnswer(false); }
+    else if (rv.fb && !rv.busy && /^[1-4]$/.test(e.key) && e.target.id !== 'rvans') gradeCard(Object.keys(GROWTH)[+e.key - 1]);
+  };
+  d.onclose = async () => { if (current && session?.kind === 'stream') paint(await api('/api/sessions/' + current)); };
 }
 function closeChipMenu() { $('#chipmenu')?.remove(); }
 function openChipMenu(chip) {
@@ -582,6 +704,7 @@ async function open(id) {
     <div id="head"><div class="ttl"><h2>${esc(s.title)}</h2>
       <div class="sub mono" id="sub"></div></div>
       <button id="boardbtn" title="Scratch-pad whiteboard, saved in the session workspace">Whiteboard</button>
+      ${s.kind === 'stream' ? '<button id="revbtn" title="Focused review: one recall question at a time">Review</button>' : ''}
       <button id="mapbtn" title="Branches and skills">${s.kind === 'stream' ? 'Branches' : 'Skills'}</button>
       <button id="export" title="${s.kind === 'stream' ? 'Write or update topic notes in ~/dev/experiments/vault from the branch notes' : 'Write a session note and topic notes into ~/dev/experiments/vault'}">${s.kind === 'stream' ? 'Update topic notes' : 'Export to vault'}</button></div>
     <button id="boardfab" class="primary" title="Open the whiteboard">
@@ -644,6 +767,10 @@ async function open(id) {
     onCodeButton(e);
   };
   $('#map').onclick = e => {
+    if (e.target.closest('[data-review]')) {
+      $('#map').classList.remove('show');
+      return openReview(!session.branches.some(b => b.due && b.due <= session.now));
+    }
     const br = e.target.closest('.br');
     if (!br) return;
     const act = e.target.closest('[data-act]')?.dataset.act || 'filter';
@@ -651,6 +778,7 @@ async function open(id) {
     $('#map').classList.remove('show');   // the narrow-screen overlay closes once you pick
   };
   $('#mapbtn').onclick = () => $('#map').classList.toggle('show');
+  if ($('#revbtn')) $('#revbtn').onclick = () => openReview(!session.branches.some(b => b.due && b.due <= session.now));
   $('#hintbar').onclick = e => { if (e.target.closest('[data-hint]')) setHint(null); };
   if ($('#newbranch')) $('#newbranch').onclick = () => setHint(branchHint === 'new' ? null : 'new');
   $('#chat').oninput = onCellInput;
@@ -683,6 +811,12 @@ function paint(s) {
     '<div id="empty">No messages yet.</div>';
   $('#map').innerHTML = s.kind === 'stream' ? renderBranches(s) : renderMap(s.state);
   renderHint();
+  const rb = $('#revbtn');
+  if (rb && s.kind === 'stream') {
+    const n = s.branches.filter(b => b.due && b.due <= s.now).length;
+    rb.textContent = n ? `Review (${n})` : 'Review';
+    rb.classList.toggle('primary', n > 0);
+  }
   $('#sub').textContent = `${(s.workspace || s.cwd || '').replace(/^\/home\/[^/]+/, '~')}` +
     (s.cost ? `  ·  ≈$${s.cost.toFixed(2)} API-equivalent` : '');
   $('#sub').title = 'Session workspace (code + RUN.md). Cost is what these turns would cost on the API; on a subscription they count toward plan usage instead.';
@@ -1539,6 +1673,7 @@ $('#dlg').onclose = async () => {
   run('/api/sessions/' + id + '/message', {text: $('#nfirst').value}, $('#nfirst').value);
 };
 
+initReview();
 window.onhashchange = () => { const id = +location.hash.slice(1); if (id && id !== current) open(id); };
 loadUsage();
 loadList().then(() => {
