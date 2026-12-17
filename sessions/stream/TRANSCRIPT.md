@@ -2,7 +2,7 @@
 title: "Stream"
 tags: [transcript]
 created: 2026-12-16 23:12:15
-state: {"branch": 1, "skills": [{"name": "linebench mechanics", "level": 1}]}
+state: {"branch": 1}
 ---
 
 # Stream
@@ -975,3 +975,44 @@ It shows up in two other places:
 - **`offs[i] + 8 > l1d_line_sz`** is the "crosses line" test. An 8-byte load starting at that offset runs past the end of the line.
 
 **Question:** The benchmark wants the whole buffer to stay inside L1D. If the buffer were much bigger than L1D, which cost would end up in the timings, and why would that hide the split penalty you're trying to measure?
+
+**You** · 2026-12-17 03:10:46 · ⑂ What linebench is for
+
+how can i print l1d size?
+
+**Tutor** · 2026-12-17 03:10:53 · ⑂ What linebench is for
+
+Three ways, from quickest to most like what linebench does.
+
+**1. From the shell:**
+
+```sh
+getconf -a | grep -i LEVEL1_DCACHE
+```
+
+This prints the size, the line size and the associativity of L1D.
+
+**2. With `lscpu`, which shows a per-core size:**
+
+```sh
+lscpu -C=NAME,ONE-SIZE,ALL-SIZE | head
+```
+
+**3. In C, the same call linebench uses:**
+
+```c
+#include <stdio.h>
+#include <unistd.h>
+
+int main(void) {
+    printf("L1d size:      %ld bytes\n", sysconf(_SC_LEVEL1_DCACHE_SIZE));
+    printf("L1d line size: %ld bytes\n", sysconf(_SC_LEVEL1_DCACHE_LINESIZE));
+    return 0;
+}
+```
+
+`sysconf` can return 0 or -1 on some systems if the value isn't known. Check the return value before you rely on it.
+
+Once you have the size, you can check the claim in linebench. How many bytes does `NLINES * l1d_line_sz` come to, and does it fit?
+
+That also helps with the question I left open. If the buffer were much bigger than L1D, which cost would end up in the timings, and why would that hide the split penalty?

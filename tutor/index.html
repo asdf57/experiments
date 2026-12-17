@@ -266,6 +266,32 @@
   details.card.review .g-again { color: var(--err); } details.card.review .g-hard { color: var(--warn); }
   details.card.review .rb { padding: 8px 10px; border-top: 1px solid var(--line); font-size: 13px; }
   details.card.review .rb p { margin: 0 0 6px; }
+  /* lessons */
+  .lessonbox { border: 1px solid var(--accent); border-radius: 8px; padding: 8px 10px; margin-bottom: 14px; font-size: 13px; }
+  .lessonbox.draft { border-style: dashed; }
+  .lessonbox .row { display: flex; align-items: baseline; gap: 6px; }
+  .lessonbox .row + .row { margin-top: 6px; justify-content: flex-end; }
+  .lessonbox .lt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lessonbox .st { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .lessonbox button { font-size: 12px; padding: 1px 10px; }
+  .planbtn { width: 100%; margin: 4px 0 2px; font-size: 12px; padding: 4px 8px; }
+  #lessondlg { width: min(720px, calc(100vw - 24px)); padding: 0; }
+  #lessondlg .rv { padding: 22px 26px 18px; display: flex; flex-direction: column; gap: 10px; min-height: 260px; }
+  #lessondlg .top { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--muted); }
+  #lessondlg .top .x { margin-left: auto; padding: 2px 10px; }
+  #lessondlg h3 { margin: 0; font-size: 20px; }
+  #lessondlg .goal { margin: 0; color: var(--muted); }
+  #lessondlg .steps { margin: 4px 0; padding-left: 22px; display: flex; flex-direction: column; gap: 10px; }
+  #lessondlg .steps li.done { opacity: .55; }
+  #lessondlg .steps li.now::marker { color: var(--accent); font-weight: 700; }
+  #lessondlg .steps li.now > b { color: var(--accent); }
+  #lessondlg .qa { font-size: 12px; color: var(--warn); margin-top: 2px; }
+  #lessondlg .act { font-size: 13px; color: var(--muted); margin-top: 2px; }
+  #lessondlg .lo { font-size: 13px; color: var(--muted); }
+  #lessondlg .acts { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
+  #lessondlg .acts .sp { flex: 1; }
+  #lessondlg .center { margin: auto; text-align: center; color: var(--muted); }
+  #lessondlg .center b { display: block; font-size: 17px; color: var(--text); margin-bottom: 6px; }
   /* quick questions */
   #jot { position: fixed; right: 18px; bottom: 84px; z-index: 50; width: min(400px, calc(100vw - 24px)); background: var(--bg);
          border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 10px 32px rgb(0 0 0 / .28); padding: 12px 14px; }
@@ -389,6 +415,7 @@
   <div class="jfoot"><span>Enter saves · Shift+Enter new line · Esc closes</span><button class="primary" id="jotsave">Save</button></div>
   <div id="jotlist"></div>
 </div>
+<dialog id="lessondlg"><div class="rv" id="ls"></div></dialog>
 <dialog id="graphdlg"><div class="gv">
   <div class="gtop"><b>Graph</b>
     <input type="search" id="gq" placeholder="Search  ( / )" autocomplete="off">
@@ -617,7 +644,7 @@ function renderBranches(s) {
     <div class="st">${next ? `next: ${esc(next.title)} ${relTime(next.due, s.now)}` : due.length ? '' : 'Branches join the schedule once you’ve shown you understand them.'}
     ${st.n ? `<br>last 30 days: recalled ${st.ok}/${st.n}` : ''}</div></div>`;
   const mg = s.branches.length ? `<div class="minigraph" title="Local graph: click to open the full graph (G)"><canvas id="mgcv"></canvas><button data-graph>Graph</button></div>` : '';
-  return mg + revbox + renderQuestions(s) + `<h3>Branches</h3>` + (roots.length ? `<div class="tree">${roots.map(row).join('')}</div>`
+  return mg + revbox + renderLessonBox(s) + renderQuestions(s) + `<h3>Branches</h3>` + (roots.length ? `<div class="tree">${roots.map(row).join('')}</div>`
       : '<div class="legend">Ask anything. The tutor files each turn under a branch and starts new ones when you pivot.</div>') +
     `<h3 class="sk">Skills${focus != null && branchById(focus) ? ` · ${esc(branchById(focus).title)}` : ''}</h3>` +
     (sk.length ? sk.map(k => `<div class="skill"><div class="row"><span class="n">${esc(k.name)}</span><span>${k.level == null ? '?' : k.level}/5</span></div>
@@ -896,6 +923,8 @@ async function open(id) {
     onCodeButton(e);
   };
   $('#map').onclick = e => {
+    const la = e.target.closest('[data-lesson]');
+    if (la) { $('#map').classList.remove('show'); return lessonAction(la.dataset.lesson); }
     if (e.target.closest('[data-jot]')) { $('#map').classList.remove('show'); return openJot(); }
     const qa = e.target.closest('[data-qact]');
     if (qa) { $('#map').classList.remove('show'); return qAction(+qa.closest('[data-q]').dataset.q, qa.dataset.qact); }
@@ -1370,7 +1399,9 @@ function qRow(q) {
 }
 function renderQuestions(s) {
   const qs = openQs(s);
+  const ready = qs.filter(q => q.status === 'open').length;
   return `<h3 class="qh">Questions${qs.length ? ` · ${qs.length}` : ''}<button data-jot title="Jot down a question to ask later (Q)">+ Jot</button></h3>` +
+    (ready && s.lesson?.status !== 'active' ? `<button class="planbtn" data-lesson="plan" title="Turn your open questions into a lesson: ordered by what depends on what, aimed at your gaps">Plan a lesson from ${ready === 1 ? 'this question' : `these ${ready}`}</button>` : '') +
     (qs.length ? `<div class="qs">${qs.map(qRow).join('')}</div>`
       : '<div class="legend">Jot down questions as they pop into your head (Q). They’re filed under the branch they belong to, and the tutor brings them up when they fit.</div>');
 }
@@ -1428,6 +1459,69 @@ function renderJotList() {
   el.innerHTML = jotted.slice(0, 4).map(id => session.questions.find(q => q.id === id)).filter(Boolean).map(q =>
     `<div class="jq">${q.status === 'filing' ? `<span class="qt">${esc(q.text)}</span><span class="qb">filing…</span>`
       : `<span class="qt">✓ ${esc(q.title || q.text)}</span><span class="qb">${qWhere(q)}</span>`}</div>`).join('');
+}
+
+// ---------- lessons planned from the learner's own questions ----------
+let lessonBusy = false;
+function renderLessonBox(s) {
+  const l = s.lesson;
+  if (!l) return '';
+  const n = l.plan.steps.length, st = l.plan.steps[Math.min(l.step, n - 1)];
+  return l.status === 'active'
+    ? `<div class="lessonbox"><div class="row"><b>Lesson</b> <span class="lt">${esc(l.title)}</span></div>
+        <div class="st">step ${Math.min(l.step + 1, n)}/${n}: ${esc(st.title)}</div>
+        <div class="row"><button data-lesson="view">Plan</button><button data-lesson="end" title="Mark the lesson finished">End</button></div></div>`
+    : `<div class="lessonbox draft"><div class="row"><b>Lesson ready</b> <span class="lt">${esc(l.title)}</span></div>
+        <div class="row"><button class="primary" data-lesson="view">View</button><button data-lesson="discard">Discard</button></div></div>`;
+}
+async function lessonAction(act) {
+  const l = session.lesson;
+  if (act === 'plan') return planLesson();
+  if (act === 'view' && l) return showLesson(l);
+  if ((act === 'end' || act === 'discard') && l) {
+    await api(`/api/sessions/${current}/lesson`, {op: act, id: l.id});
+    paint(await api('/api/sessions/' + current));
+  }
+}
+async function planLesson() {
+  if (lessonBusy) return;
+  lessonBusy = true;
+  const dlg = $('#lessondlg');
+  $('#ls').innerHTML = `<div class="center"><b>Planning a lesson from your questions…</b>ordering them by what depends on what · about 20–40 s</div>`;
+  if (!dlg.open) dlg.showModal();
+  try {
+    const l = await api(`/api/sessions/${current}/lesson`, {op: 'plan'});
+    if (l.error) throw new Error(l.error);
+    session.lesson = l;
+    showLesson(l);
+    paint(await api('/api/sessions/' + current));
+  } catch (e) {
+    $('#ls').innerHTML = `<div class="center"><b>Couldn’t plan a lesson</b>${esc(e.message)}</div><div class="acts"><span class="sp"></span><button data-l="close">Close</button></div>`;
+  } finally { lessonBusy = false; }
+}
+function showLesson(l) {
+  const dlg = $('#lessondlg'), p = l.plan, qs = new Map((session.questions || []).map(q => [q.id, q]));
+  const qt = id => esc(qs.get(id)?.title || qs.get(id)?.text || `question ${id}`);
+  $('#ls').innerHTML = `<div class="top"><span>${l.status === 'active' ? `lesson in progress · step ${Math.min(l.step + 1, p.steps.length)}/${p.steps.length}` : 'planned from your questions'} · about ${p.minutes} min</span><button class="x" data-l="close" title="Close (Esc)">×</button></div>
+    <h3>${esc(l.title)}</h3><p class="goal">${esc(p.goal)}</p>
+    <ol class="steps">${p.steps.map((st, i) => `<li class="${l.status === 'active' ? i < l.step ? 'done' : i === l.step ? 'now' : '' : ''}"><b>${esc(st.title)}</b>
+      <div>${esc(st.goal)}</div>
+      ${st.questions.length ? `<div class="qa">answers: ${st.questions.map(qt).join(' · ')}</div>` : '<div class="qa">builds a prerequisite</div>'}
+      <div class="act">▸ ${esc(st.activity)}</div></li>`).join('')}</ol>
+    ${p.left_out.length ? `<details class="lo"><summary>${p.left_out.length} question${p.left_out.length === 1 ? '' : 's'} left for another lesson</summary>
+      <ul>${p.left_out.map(x => `<li>${qt(x.id)} <small>· ${esc(x.why)}</small></li>`).join('')}</ul></details>` : ''}
+    <div class="acts">${l.status === 'planned' ? `<button data-l="replan" title="Plan again from your open questions">Re-plan</button><span class="sp"></span>
+      <button data-l="close">Later</button><button class="primary" data-l="start">Start lesson</button>`
+      : `<span class="sp"></span><button data-l="close">Close</button>`}</div>`;
+  if (!dlg.open) dlg.showModal();
+}
+function startLesson() {
+  const l = session.lesson;
+  if (!l || $('#send').disabled) return;
+  $('#lessondlg').close();
+  const text = `Let's do the lesson: ${l.title}.`;
+  setHint(null);
+  run('/api/sessions/' + current + '/message', {text, lesson: l.id}, text);
 }
 
 function paint(s) {
@@ -1583,6 +1677,12 @@ const PAPERS = {light: {bg: '#fffdf8', line: '#d6e2ee', margin: '#efcdc8', grid:
 const inkColor = c => board.theme === 'dark' ? DARK_INK[c] || c : c;
 let getStroke = null;
 $('#jotx').onclick = closeJot;
+$('#ls').onclick = e => {
+  const a = e.target.closest('[data-l]')?.dataset.l;
+  if (a === 'close') $('#lessondlg').close();
+  else if (a === 'start') startLesson();
+  else if (a === 'replan') planLesson();
+};
 $('#jotsave').onclick = saveJot;
 $('#jottext').onkeydown = e => {
   if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); saveJot(); }
