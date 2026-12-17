@@ -127,6 +127,17 @@ def db():
             stability_before REAL, stability_after REAL,
             at TEXT DEFAULT CURRENT_TIMESTAMP
         );
+        CREATE TABLE IF NOT EXISTS terms (         -- the learner's glossary: suggested per turn, or picked from the chat
+            id INTEGER PRIMARY KEY,
+            session_id INTEGER NOT NULL REFERENCES sessions(id),
+            term TEXT NOT NULL,
+            kind TEXT,                             -- concept | command | function | constant | flag | file | reference | note
+            definition TEXT, example TEXT,
+            branch_id INTEGER REFERENCES branches(id),
+            msg_id INTEGER,                        -- the message it came from
+            status TEXT NOT NULL DEFAULT 'suggested',  -- suggested | defining | saved | dismissed
+            created TEXT DEFAULT CURRENT_TIMESTAMP
+        );
         CREATE TABLE IF NOT EXISTS lessons (       -- lessons planned from the learner's own questions
             id INTEGER PRIMARY KEY,
             session_id INTEGER NOT NULL REFERENCES sessions(id),
@@ -1021,8 +1032,9 @@ FILER = ("You file a learner's quick question for a Socratic tutoring app. The l
          "its own months from now: complete and precise, shorthand and pronouns expanded using the branches and recent "
          "conversation; keep the learner's intent, voice and scope (don't broaden it or add sub-questions). context: 1-2 "
          "sentences for the tutor: what the learner seems to be getting at, which earlier conclusion it builds on or "
-         "challenges, what to check they know first. branch: id of the ONE existing branch it belongs to, or null if none "
-         "fits well. new_branch: if branch is null, a short concrete title for a new branch, else empty. related: other "
+         "challenges, what to check they know first. branch: id of the ONE existing branch whose topic it is, or null if "
+         "none is: a question about a different concept gets a new branch even when an existing one sparked it (then "
+         "list that one in related). new_branch: if branch is null, a short concrete title for a new branch, else empty. related: other "
          "branch ids it touches, max 3. concepts: 1-3 skill names it involves, reusing existing names exactly when they fit.")
 
 
@@ -1134,8 +1146,13 @@ def file_question(qid):
     record(sid, f"filed question {qid}")
 
 
-NOTE_SCHEMA = {"type": "object", "required": ["summary", "left_off", "insights", "open_questions", "misconceptions"],
-               "properties": {"summary": {"type": "string"}, "left_off": {"type": "string"},
+TERM_KINDS = ["concept", "command", "function", "constant", "flag", "file", "reference", "note"]
+TERM_ITEM = {"type": "object", "required": ["term", "kind", "definition", "example"],
+             "properties": {"term": {"type": "string"}, "kind": {"type": "string", "enum": TERM_KINDS},
+                            "definition": {"type": "string"}, "example": {"type": "string"}}}
+NOTE_SCHEMA = {"type": "object", "required": ["summary", "left_off", "insights", "open_questions", "misconceptions", "terms"],
+               "properties": {"terms": {"type": "array", "items": TERM_ITEM},
+                              "summary": {"type": "string"}, "left_off": {"type": "string"},
                               "insights": {"type": "array", "items": {"type": "string"}},
                               "open_questions": {"type": "array", "items": {"type": "string"}},
                               "misconceptions": {"type": "array", "items": {"type": "string"}}}}
@@ -1145,6 +1162,12 @@ LIBRARIAN = ("You keep the memory of a Socratic tutoring app. A branch is one to
              "(the pending question or next step). insights: what the LEARNER demonstrated they understand "
              "(not what the tutor said), max 8, keep earlier ones that still hold. open_questions: questions "
              "raised and not yet settled, max 6. misconceptions: mistakes the learner made and corrected, max 6. "
+             "terms: up to 5 specific terms from the NEW exchanges worth keeping in the learner's glossary: named "
+             "concepts (L1D cache line size), commands (getconf), functions and APIs (sysconf), constants "
+             "(_SC_LEVEL1_DCACHE_SIZE), flags (-fsanitize=alignment), files that matter, references worth looking up (man 3 "
+             "sysconf, a spec section, a doc URL that was cited). Skip generic words and anything "
+             "in the learner's glossary already; none is fine. definition: one plain sentence, as it applies here; "
+             "example: a short usage (a command line, a call, a value), or empty. "
              "Be concrete (names, numbers, code). Reply only with the JSON.")
 
 
@@ -1166,7 +1189,9 @@ def librarian(bid):
                                  f"output (exit {r['code']}): {clip(r['output'], 600)}")
                 else:
                     lines.append(f"{'learner' if m['role'] == 'user' else 'tutor'}: {clip(m['content'], 3000)}")
-            prompt = (f"Branch #{bid}: {b['title']}\n\nCurrent notes:\n"
+            known = [r[0] for r in conn.execute("SELECT term FROM terms WHERE session_id=? AND status != 'dismissed' "
+                                                "ORDER BY id DESC LIMIT 150", (b["session_id"],))]
+            prompt = (f"Branch #{bid}: {b['title']}\n\nLearner's glossary already: {', '.join(known) or '(empty)'}\n\nCurrent notes:\n"
                       + json.dumps({"summary": b["summary"], "left_off": b["left_off"]} | branch_dict(b)["notes"], indent=1)
                       + "\n\nNew exchanges:\n\n" + "\n\n".join(lines))
             n = quick_json(prompt, NOTE_SCHEMA, LIBRARIAN)
@@ -1174,14 +1199,73 @@ def librarian(bid):
                          (n["summary"], n["left_off"],
                           json.dumps({k: n[k] for k in ("insights", "open_questions", "misconceptions")}),
                           new[-1]["id"], bid))
+            last = next((m["id"] for m in reversed(new) if m["role"] == "assistant"), new[-1]["id"])
+            have = {t.lower() for t in known}
+            for t in (n.get("terms") or [])[:5]:
+                name = t["term"].strip()[:80]
+                if name and name.lower() not in have:
+                    have.add(name.lower())
+                    conn.execute("INSERT INTO terms(session_id, term, kind, definition, example, branch_id, msg_id) "
+                                 "VALUES (?,?,?,?,?,?,?)", (b["session_id"], name, t["kind"], t["definition"],
+                                                            t["example"] or None, bid, last))
             if n["insights"] and b["due"] is None:   # something to remember now: first review tomorrow
                 conn.execute("UPDATE branches SET stability=1, due=datetime('now', '+1 day') WHERE id=?", (bid,))
             conn.commit()
             write_branch_notes(conn)
+            write_glossary(conn)
             write_index(conn)
             git_commit(f"stream: notes for branch #{bid} {b['title']}")
         except Exception as e:
             print(f"librarian failed for branch {bid}: {e}", flush=True)
+
+
+DEFINER = ("You add one entry to a learner's glossary in a tutoring app. They selected some text in the conversation. "
+           "term: the term itself, cleaned up (fix casing, drop stray punctuation; for a long selection, a 2-6 word "
+           "name for the idea). kind: what it is (note = a fact or idea worth keeping rather than a term). definition: "
+           "one or two plain sentences, as the term is used in this conversation, correct and specific. example: a short "
+           "usage (command line, call, value) or empty.")
+
+
+def define_term(tid):
+    """Background: define a term the learner picked, in the context of the message it came from."""
+    conn = db()
+    t = conn.execute("SELECT * FROM terms WHERE id=?", (tid,)).fetchone()
+    m = conn.execute("SELECT * FROM messages WHERE id=?", (t["msg_id"],)).fetchone() if t["msg_id"] else None
+    b = conn.execute("SELECT * FROM branches WHERE id=?", (t["branch_id"],)).fetchone() if t["branch_id"] else None
+    prompt = ((f"Topic: {b['title']}\n\n" if b else "") + (f"The message it came from:\n{clip(m['content'], 4000)}\n\n" if m else "")
+              + f"Selected text: {t['term']}")
+    try:
+        r = quick_json(prompt, TERM_ITEM, DEFINER)
+        conn.execute("UPDATE terms SET term=?, kind=?, definition=?, example=?, status='saved' WHERE id=?",
+                     (r["term"].strip()[:80] or t["term"][:80], r["kind"], r["definition"], r["example"] or None, tid))
+    except (RuntimeError, subprocess.TimeoutExpired, json.JSONDecodeError, KeyError) as e:
+        print(f"defining term {tid} failed: {e}", file=sys.stderr)
+        conn.execute("UPDATE terms SET status='saved' WHERE id=?", (tid,))
+    conn.commit()
+    write_glossary(conn)
+    git_commit(f"glossary: {t['term'][:40]}")
+
+
+def write_glossary(conn):
+    """vault/Glossary.md: the saved terms, by branch, linked to the branch notes. Generated; do not edit."""
+    rows = conn.execute("SELECT t.*, b.title AS btitle, b.id AS bid FROM terms t LEFT JOIN branches b ON b.id=t.branch_id "
+                        "WHERE t.status='saved' ORDER BY b.id IS NULL, b.id, lower(t.term)").fetchall()
+    out = ["---\ntags: [glossary]\n---\n", "# Glossary", "",
+           "Terms kept while learning, generated by tutor/server.py from the stream; do not edit.", ""]
+    group = object()
+    for r in rows:
+        if r["bid"] != group:
+            group = r["bid"]
+            out += ["", f"## [[Branches/{note_name({'id': r['bid'], 'title': r['btitle']})}|{r['btitle']}]]" if r["bid"] else "## Other", ""]
+        line = f"- **{r['term']}**" + (f" ({r['kind']})" if r["kind"] and r["kind"] != "concept" else "")
+        line += f": {r['definition']}" if r["definition"] else ""
+        if r["example"]:
+            line += f" `{r['example'].replace('`', '')}`"
+        out.append(line)
+    p = VAULT / "Glossary.md"
+    text = "\n".join(out) + "\n"
+    if not p.exists() or p.read_text() != text:
+        p.write_text(text)
 
 
 def note_name(b):
@@ -1407,6 +1491,9 @@ class Handler(BaseHTTPRequestHandler):
         if len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "questions":
             return self.send(200, [dict(q) for q in conn.execute(
                 "SELECT * FROM questions WHERE session_id=? AND status != 'dismissed' ORDER BY id DESC", (int(parts[2]),))])
+        if len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "terms":
+            return self.send(200, [dict(t) for t in conn.execute(
+                "SELECT * FROM terms WHERE session_id=? AND status != 'dismissed' ORDER BY id", (int(parts[2]),))])
         if len(parts) == 3 and parts[:2] == ["api", "sessions"]:
             sid = int(parts[2])
             sess = conn.execute("SELECT * FROM sessions WHERE id=?", (sid,)).fetchone()
@@ -1426,6 +1513,8 @@ class Handler(BaseHTTPRequestHandler):
                 out["lesson"] = lesson_dict(conn.execute(
                     "SELECT * FROM lessons WHERE session_id=? AND status IN ('active','planned') "
                     "ORDER BY status='active' DESC, id DESC LIMIT 1", (sid,)).fetchone())
+                out["terms"] = [dict(t) for t in conn.execute(
+                    "SELECT * FROM terms WHERE session_id=? AND status != 'dismissed' ORDER BY id", (sid,))]
                 out["questions"] = [dict(q) for q in conn.execute(
                     "SELECT * FROM questions WHERE session_id=? AND status != 'dismissed' ORDER BY id DESC", (sid,))]
                 r = conn.execute("SELECT COUNT(*), SUM(grade != 'again'), SUM(was_due), SUM(was_due AND grade != 'again') "
@@ -1517,6 +1606,27 @@ class Handler(BaseHTTPRequestHandler):
                 conn.commit()
                 threading.Thread(target=file_question, args=(qid,), daemon=True).start()
                 return self.send(200, {"id": qid})
+            if parts[3] == "terms" and sess["kind"] == "stream":
+                body = self.body()
+                op, tid = body.get("op"), as_int(body.get("id"))
+                if op in ("keep", "dismiss", "delete"):
+                    conn.execute("UPDATE terms SET status=? WHERE id=? AND session_id=?",
+                                 ({"keep": "saved", "dismiss": "dismissed", "delete": "dismissed"}[op], tid, sid))
+                    conn.commit()
+                    write_glossary(conn)
+                    return self.send(200, {"ok": True})
+                if op == "add":
+                    text = " ".join((body.get("text") or "").split())[:400]
+                    if not text:
+                        return self.send(400, {"error": "nothing selected"})
+                    msg = as_int(body.get("msg"))
+                    row = conn.execute("SELECT branch_id FROM messages WHERE id=? AND session_id=?", (msg, sid)).fetchone()
+                    tid = conn.execute("INSERT INTO terms(session_id, term, branch_id, msg_id, status) VALUES (?,?,?,?, 'defining')",
+                                       (sid, text, row["branch_id"] if row else current_branch(conn, sid), msg if row else None)).lastrowid
+                    conn.commit()
+                    threading.Thread(target=define_term, args=(tid,), daemon=True).start()
+                    return self.send(200, {"id": tid})
+                return self.send(400, {"error": "unknown terms op"})
             if parts[3] == "lesson" and sess["kind"] == "stream":
                 body = self.body()
                 if body.get("op") == "plan":

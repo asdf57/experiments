@@ -2,7 +2,7 @@
 title: "Stream"
 tags: [transcript]
 created: 2026-12-16 23:12:15
-state: {"branch": 6, "skills": [{"name": "safe unaligned reads (memcpy)", "level": 1}]}
+state: {"branch": {"new": "Finding L1d size on Linux", "parent": 1}, "skills": [], "status": {"6": "paused"}}
 ---
 
 # Stream
@@ -984,3 +984,56 @@ cc -O0 -g -fsanitize=alignment -fno-sanitize-recover=alignment unaligned_ubsan.c
 Run it and look at which of the two reads gets flagged and which doesn't.
 
 **Question:** The bytes and the address are identical in both reads, and on this CPU both reads return `0x1234`. So what exactly is UBSan objecting to in the cast version? Is it something the CPU did, or something the program claimed?
+
+**You** · 2026-12-17 03:11:16 · ⑂ Struct padding and packed structs
+
+Let's do the lesson: Alignment as a promise to the compiler.
+
+**Tutor** · 2026-12-17 03:11:22 · ⑂ Struct padding and packed structs
+
+We'll take the lesson in order. Step 1 is about layout, and you already have part of it: padding puts a `uint64_t` at offset 8 after a 1-byte member.
+
+Take this struct:
+
+```c
+struct S { uint8_t c; uint64_t x; };
+```
+
+Predict these four numbers before you run anything: `offsetof(S, x)`, `sizeof(S)`, `alignof(S)`, and the address alignment the compiler assumes for `&p->x`.
+
+Then change the declaration to `struct __attribute__((packed)) S { ... }`. Which of the four numbers change, and why?
+
+**You** · 2026-12-17 03:15:27 · ⑂ Finding L1d size on Linux
+
+how can i print l1d size?
+
+**Tutor** · 2026-12-17 03:15:33 · ⑂ Finding L1d size on Linux
+
+Linux gives you a few ways to read it.
+
+```sh
+getconf LEVEL1_DCACHE_SIZE LEVEL1_DCACHE_LINESIZE LEVEL1_DCACHE_ASSOC
+lscpu -C
+cat /sys/devices/system/cpu/cpu0/cache/index0/{level,type,size,coherency_line_size}
+```
+
+`index0` is usually L1d, but check `type` to be sure. `index1` is often L1i.
+
+From C, `sysconf` reads the same values:
+
+```c
+#include <stdio.h>
+#include <unistd.h>
+
+int main(void) {
+    printf("L1d size : %ld\n", sysconf(_SC_LEVEL1_DCACHE_SIZE));
+    printf("L1d line : %ld\n", sysconf(_SC_LEVEL1_DCACHE_LINESIZE));
+    return 0;
+}
+```
+
+Some kernels or VMs report 0 for these. If that happens, use the sysfs files.
+
+The line size is the number to compare with linebench's hard-coded 64.
+
+We paused at *struct padding and packed structs*: `struct S { uint8_t c; uint64_t x; }`. Want to go back to the four numbers?

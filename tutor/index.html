@@ -266,6 +266,46 @@
   details.card.review .g-again { color: var(--err); } details.card.review .g-hard { color: var(--warn); }
   details.card.review .rb { padding: 8px 10px; border-top: 1px solid var(--line); font-size: 13px; }
   details.card.review .rb p { margin: 0 0 6px; }
+  /* terms */
+  .terms:not(:empty) { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; margin-top: 6px; }
+  .terms .tl { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; margin-right: 2px; }
+  .term { font-size: 12px; padding: 0 8px; line-height: 1.7; border-radius: 999px; }
+  .term.sug { border-style: dashed; color: var(--muted); background: none; }
+  .term.sug:hover { color: var(--text); border-color: var(--accent); }
+  .term.kept { background: var(--accent-soft); border-color: transparent; color: var(--text); }
+  .term.x { border: 0; background: none; color: var(--muted); padding: 0 4px; }
+  #termpick { position: fixed; z-index: 70; padding: 3px 12px; font-size: 13px; border-radius: 999px; background: var(--accent);
+              color: var(--bg); border-color: var(--accent); box-shadow: 0 4px 14px rgb(0 0 0 / .25); }
+  #toast { position: fixed; left: 50%; bottom: 96px; transform: translateX(-50%); z-index: 80; background: var(--text); color: var(--bg);
+           padding: 6px 14px; border-radius: 999px; font-size: 13px; }
+  .msg.flash .bubble { outline: 2px solid var(--accent); outline-offset: 4px; transition: outline-color .3s; }
+  #termdlg { width: min(760px, calc(100vw - 24px)); height: min(86vh, 900px); padding: 0; }
+  #termdlg .tv { display: flex; flex-direction: column; height: 100%; }
+  #termdlg .top { display: flex; align-items: center; gap: 10px; padding: 12px 16px 8px; }
+  #termdlg .top input { flex: 1; min-width: 0; padding: 4px 10px; }
+  #termdlg .top .x { border: 0; background: none; font-size: 20px; padding: 0 4px; color: var(--muted); }
+  #termkinds { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 16px 8px; border-bottom: 1px solid var(--line); }
+  #termkinds button { font-size: 12px; padding: 0 9px; line-height: 1.8; border-radius: 999px; }
+  #termkinds button.on { background: var(--accent); color: var(--bg); border-color: var(--accent); }
+  #termbody { flex: 1; overflow: auto; padding: 4px 16px 12px; }
+  #termbody h4 { margin: 16px 0 4px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  #termbody .tm { padding: 6px 8px; border-radius: 6px; }
+  #termbody .tm:hover, #termbody .tm.focus { background: var(--panel); }
+  #termbody .row1 { display: flex; align-items: baseline; gap: 8px; }
+  #termbody .kind { font-size: 11px; color: var(--accent); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; }
+  #termbody .from { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #termbody .acts { margin-left: auto; display: none; gap: 3px; flex: none; }
+  #termbody .tm:hover .acts, #termbody .acts.on { display: inline-flex; }
+  @media (hover: none) { #termbody .acts { display: inline-flex; } }
+  #termbody .acts button { font-size: 11px; padding: 0 7px; line-height: 1.6; }
+  #termbody .def { font-size: 14px; margin-top: 2px; } #termbody .def.muted { color: var(--muted); }
+  #termbody .ex { display: inline-block; margin-top: 4px; font-size: 12px; }
+  #termbody .sugs { border: 1px dashed var(--line); border-radius: 8px; padding: 6px 10px; margin-top: 10px; }
+  #termbody .sugs summary { font-size: 13px; color: var(--muted); cursor: pointer; }
+  #termbody .sugs summary button { font-size: 11px; padding: 0 8px; margin-left: 6px; line-height: 1.6; }
+  #termbody .empty { color: var(--muted); text-align: center; margin: 60px 20px; }
+  #termdlg .foot { border-top: 1px solid var(--line); padding: 8px 16px; font-size: 11px; color: var(--muted); }
+  @media (max-width: 640px) { #termdlg { width: 100vw; height: 100dvh; max-height: none; max-width: none; margin: 0; border-radius: 0; } }
   /* lessons */
   .lessonbox { border: 1px solid var(--accent); border-radius: 8px; padding: 8px 10px; margin-bottom: 14px; font-size: 13px; }
   .lessonbox.draft { border-style: dashed; }
@@ -415,6 +455,16 @@
   <div class="jfoot"><span>Enter saves · Shift+Enter new line · Esc closes</span><button class="primary" id="jotsave">Save</button></div>
   <div id="jotlist"></div>
 </div>
+<button id="termpick" hidden>+ Term</button>
+<div id="toast" hidden></div>
+<dialog id="termdlg"><div class="tv">
+  <div class="top"><b>Terms</b><input type="search" id="termq" placeholder="Search terms, definitions, examples" autocomplete="off">
+    <select id="termgroup" title="Group by"><option value="topic">by topic</option><option value="kind">by kind</option><option value="az">A–Z</option></select>
+    <button class="x" data-close title="Close (Esc)">×</button></div>
+  <div id="termkinds"></div>
+  <div id="termbody"></div>
+  <div class="foot">Also in your vault as <code>Glossary.md</code>, linked to the branch notes. Select any text in the chat to add it.</div>
+</div></dialog>
 <dialog id="lessondlg"><div class="rv" id="ls"></div></dialog>
 <dialog id="graphdlg"><div class="gv">
   <div class="gtop"><b>Graph</b>
@@ -585,8 +635,9 @@ function renderMsg(m) {
     return `<div class="msg user" data-msg="${m.id ?? ''}"><div class="who">${branchChip(m)}<span>you</span></div>
       <div class="bubble">${md(m.content)}</div>${recalled}</div>`;
   }
-  return `<div class="msg ${m.role}"><div class="who">${who[m.role] || m.role}</div>
-    <div class="bubble">${m.role === 'error' ? esc(m.content) : md(m.content)}</div></div>`;
+  return `<div class="msg ${m.role}" data-msg="${m.id ?? ''}"><div class="who">${who[m.role] || m.role}</div>
+    <div class="bubble">${m.role === 'error' ? esc(m.content) : md(m.content)}</div>
+    ${m.role === 'assistant' && m.id && session?.kind === 'stream' ? `<div class="terms" data-terms="${m.id}">${termsFor(m)}</div>` : ''}</div>`;
 }
 
 // ---------- the stream: one timeline, branches (STREAM.md) ----------
@@ -795,6 +846,11 @@ document.addEventListener('keydown', e => {
   if (document.querySelector('dialog[open]') || ($('#board') && !$('#board').hidden)) return;
   if (session?.kind === 'stream') { e.preventDefault(); openJot(); }
 });
+document.addEventListener('keydown', e => {
+  if (e.key !== 't' || e.ctrlKey || e.metaKey || e.altKey || e.target.isContentEditable || /^(TEXTAREA|INPUT|SELECT)$/.test(e.target.tagName)) return;
+  if (document.querySelector('dialog[open]') || ($('#board') && !$('#board').hidden)) return;
+  if (session?.kind === 'stream') { e.preventDefault(); openGlossary(); }
+});
 
 // ---------- sidebar: sessions + usage ----------
 function progress(state) {
@@ -858,6 +914,7 @@ async function open(id) {
       <div class="sub mono" id="sub"></div></div>
       <button id="boardbtn" title="Scratch-pad whiteboard, saved in the session workspace">Whiteboard</button>
       ${s.kind === 'stream' ? '<button id="jotbtn" title="Jot down a question to ask later (Q)"><span class="lg">+ Question</span><span class="sm">+ ?</span><span class="n"></span></button>' : ''}
+      ${s.kind === 'stream' ? '<button id="termbtn" title="Your glossary: terms, commands, functions and references kept while learning (T)">Terms<span class="n"></span></button>' : ''}
       ${s.kind === 'stream' ? '<button id="graphbtn" title="Graph of all branches and concepts (G)">Graph</button>' : ''}
       ${s.kind === 'stream' ? '<button id="revbtn" title="Focused review: one recall question at a time">Review</button>' : ''}
       <button id="mapbtn" title="Branches and skills">${s.kind === 'stream' ? 'Branches' : 'Skills'}</button>
@@ -919,6 +976,13 @@ async function open(id) {
   $('#chat').onclick = e => {
     const chip = e.target.closest('.chip[data-chip]');
     if (chip) return openChipMenu(chip);
+    const tk = e.target.closest('[data-term]');
+    if (tk) return termOp('keep', +tk.dataset.term);
+    const tv = e.target.closest('[data-termview]');
+    if (tv) return openGlossary(+tv.dataset.termview);
+    const td = e.target.closest('[data-termdrop]');
+    if (td) { (async () => { for (const t of session.terms.filter(t => t.msg_id === +td.dataset.termdrop && t.status === 'suggested'))
+      await api(`/api/sessions/${current}/terms`, {op: 'dismiss', id: t.id}); refreshSide(); })(); return; }
     if (e.target.closest('[data-unfilter]')) return setFilter(null);
     onCodeButton(e);
   };
@@ -943,6 +1007,7 @@ async function open(id) {
   $('#sidebtn').onclick = e => { e.stopPropagation(); document.body.classList.toggle('side-open'); };
   if ($('#graphbtn')) $('#graphbtn').onclick = () => openGraph();
   if ($('#jotbtn')) $('#jotbtn').onclick = () => openJot();
+  if ($('#termbtn')) $('#termbtn').onclick = () => openGlossary();
   if ($('#revbtn')) $('#revbtn').onclick = () => openReview(!session.branches.some(b => b.due && b.due <= session.now));
   $('#hintbar').onclick = e => { if (e.target.closest('[data-hint]')) setHint(null); };
   if ($('#newbranch')) $('#newbranch').onclick = () => setHint(branchHint === 'new' ? null : 'new');
@@ -1524,6 +1589,142 @@ function startLesson() {
   run('/api/sessions/' + current + '/message', {text, lesson: l.id}, text);
 }
 
+// ---------- terms: a glossary that builds itself (suggested per turn, or picked from the chat) ----------
+const TERM_KINDS = ['concept', 'command', 'function', 'constant', 'flag', 'file', 'reference', 'note'];
+let termPoll = null, termGroup = localStorage.getItem('tutor-termgroup') || 'topic', termKind = null;
+const savedTerms = s => (s.terms || []).filter(t => t.status === 'saved' || t.status === 'defining');
+function termTip(t) { return [t.definition, t.example].filter(Boolean).join('\n'); }
+function termsFor(m) {   // chips under one tutor reply
+  const ts = (session?.terms || []).filter(t => t.msg_id === m.id);
+  if (!ts.length) return '';
+  return `<span class="tl">terms</span>` + ts.map(t => t.status === 'suggested'
+    ? `<button class="term sug" data-term="${t.id}" title="${esc(termTip(t))}\n\nClick to keep it in your glossary">+ ${esc(t.term)}</button>`
+    : `<button class="term kept" data-termview="${t.id}" title="${esc(termTip(t) || 'defining…')}">✓ ${esc(t.term)}</button>`).join('') +
+    (ts.some(t => t.status === 'suggested') ? `<button class="term x" data-termdrop="${m.id}" title="Dismiss these suggestions">✕</button>` : '');
+}
+function renderTermChips() {
+  document.querySelectorAll('[data-terms]').forEach(el => { el.innerHTML = termsFor({id: +el.dataset.terms}); });
+}
+async function refreshSide() {   // questions + terms, without repainting the chat
+  if (session?.kind !== 'stream') return;
+  const sid = session.id;
+  const [qs, ts] = await Promise.all([api(`/api/sessions/${sid}/questions`), api(`/api/sessions/${sid}/terms`)]).catch(() => []);
+  if (!qs || session?.id !== sid) return;
+  session.terms = ts;
+  renderTermChips();
+  updateTermBtn();
+  if ($('#termdlg').open) renderGlossary();
+  clearTimeout(termPoll);
+  if (ts.some(t => t.status === 'defining')) termPoll = setTimeout(refreshSide, 2500);
+  refreshQuestions();
+}
+function updateTermBtn() {
+  const b = $('#termbtn');
+  if (b) b.querySelector('.n').textContent = savedTerms(session).length ? ` · ${savedTerms(session).length}` : '';
+}
+async function termOp(op, id) {
+  await api(`/api/sessions/${current}/terms`, {op, id});
+  refreshSide();
+}
+// select text in the chat -> "+ Term"
+let pickTimer = null;
+function pickSelection() {
+  const btn = $('#termpick'), sel = getSelection();
+  const text = sel && !sel.isCollapsed ? sel.toString().trim() : '';
+  const msg = text && sel.anchorNode && (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement)?.closest('#chat .msg');
+  if (!text || !msg || text.length > 400 || session?.kind !== 'stream') { btn.hidden = true; return; }
+  const r = sel.getRangeAt(0).getBoundingClientRect();
+  btn.hidden = false;
+  btn.textContent = text.length > 60 ? '+ Note' : '+ Term';
+  btn.style.left = Math.max(8, Math.min(innerWidth - 90, r.left + r.width / 2 - 36)) + 'px';
+  btn.style.top = Math.max(8, r.top - 38) + 'px';
+  btn.dataset.text = text;
+  btn.dataset.msg = msg.dataset.msg || '';
+}
+document.addEventListener('selectionchange', () => { clearTimeout(pickTimer); pickTimer = setTimeout(pickSelection, 250); });
+document.addEventListener('scroll', () => { const b = $('#termpick'); if (b) b.hidden = true; }, true);
+async function pickTerm() {
+  const btn = $('#termpick');
+  btn.hidden = true;
+  const text = btn.dataset.text;
+  getSelection()?.removeAllRanges();
+  if (!text) return;
+  const r = await api(`/api/sessions/${current}/terms`, {op: 'add', text, msg: +btn.dataset.msg || null}).catch(() => null);
+  if (r?.id) toast(`Saved “${text.length > 40 ? text.slice(0, 39) + '…' : text}” to your terms`);
+  refreshSide();
+}
+function toast(t) {
+  const el = $('#toast');
+  el.textContent = t; el.hidden = false;
+  clearTimeout(toast.timer); toast.timer = setTimeout(() => { el.hidden = true; }, 2200);
+}
+// the glossary view
+function openGlossary(focusId = null) {
+  if (session?.kind !== 'stream') return;
+  const dlg = $('#termdlg');
+  if (!dlg.open) dlg.showModal();
+  renderGlossary(focusId);
+  if (!focusId) $('#termq').focus();
+}
+function renderGlossary(focusId = null) {
+  const q = $('#termq').value.trim().toLowerCase();
+  const all = session.terms || [];
+  const sug = all.filter(t => t.status === 'suggested');
+  let ts = savedTerms(session);
+  const counts = new Map(TERM_KINDS.map(k => [k, ts.filter(t => (t.kind || 'concept') === k).length]));
+  $('#termkinds').innerHTML = `<button class="${termKind ? '' : 'on'}" data-kind="">all ${ts.length}</button>` +
+    TERM_KINDS.filter(k => counts.get(k)).map(k => `<button class="${termKind === k ? 'on' : ''}" data-kind="${k}">${k} ${counts.get(k)}</button>`).join('');
+  $('#termgroup').value = termGroup;
+  if (termKind) ts = ts.filter(t => (t.kind || 'concept') === termKind);
+  if (q) ts = ts.filter(t => [t.term, t.definition, t.example].some(x => x?.toLowerCase().includes(q)));
+  const groups = new Map();
+  for (const t of ts) {
+    const k = termGroup === 'kind' ? (t.kind || 'concept') : termGroup === 'az' ? (t.term[0] || '#').toUpperCase() : (t.branch_id ?? 0);
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(t);
+  }
+  const keys = [...groups.keys()].sort((a, b) => termGroup === 'kind' ? TERM_KINDS.indexOf(a) - TERM_KINDS.indexOf(b)
+    : termGroup === 'az' ? String(a).localeCompare(String(b)) : (b === 0) - (a === 0) || a - b);
+  const head = k => termGroup === 'topic' ? (branchById(k) ? `<span class="chip" style="--h:${hue(k)}">⑂ <span>${esc(branchById(k).title)}</span></span>` : 'Other') : esc(k);
+  const row = t => `<div class="tm ${t.id === focusId ? 'focus' : ''}" data-tid="${t.id}"><div class="row1"><b>${esc(t.term)}</b>
+      ${t.kind && t.kind !== 'concept' ? `<span class="kind">${esc(t.kind)}</span>` : ''}
+      ${termGroup !== 'topic' && branchById(t.branch_id) ? `<span class="from">${esc(branchById(t.branch_id).title)}</span>` : ''}
+      <span class="acts">${t.msg_id ? `<button data-tact="goto" title="Show where it came up">↗</button>` : ''}<button data-tact="delete" title="Remove">✕</button></span></div>
+    ${t.status === 'defining' ? '<div class="def muted">defining…</div>' : t.definition ? `<div class="def">${esc(t.definition)}</div>` : ''}
+    ${t.example ? `<code class="ex">${esc(t.example)}</code>` : ''}</div>`;
+  $('#termbody').innerHTML =
+    (sug.length && !q ? `<details class="sugs" ${sug.length <= 8 ? 'open' : ''}><summary>${sug.length} suggested from recent turns
+        <button data-tact="keepall">Keep all</button><button data-tact="dropall">Dismiss all</button></summary>
+      ${sug.map(t => `<div class="tm sug" data-tid="${t.id}"><div class="row1"><b>${esc(t.term)}</b>${t.kind && t.kind !== 'concept' ? `<span class="kind">${esc(t.kind)}</span>` : ''}
+        <span class="acts on"><button data-tact="keep">Keep</button><button data-tact="dismiss">✕</button></span></div>
+        ${t.definition ? `<div class="def">${esc(t.definition)}</div>` : ''}</div>`).join('')}</details>` : '') +
+    (keys.length ? keys.map(k => `<h4>${head(k)}</h4>${groups.get(k).map(row).join('')}`).join('')
+      : `<div class="empty">${q || termKind ? 'Nothing matches.' : 'No terms yet. Keep suggestions under the tutor’s replies, or select any text in the chat and click <b>+ Term</b>.'}</div>`);
+  if (focusId) $(`#termbody [data-tid="${focusId}"]`)?.scrollIntoView({block: 'center'});
+}
+async function glossaryClick(e) {
+  const k = e.target.closest('[data-kind]');
+  if (k) { termKind = k.dataset.kind || null; return renderGlossary(); }
+  const a = e.target.closest('[data-tact]');
+  if (!a) return;
+  e.preventDefault();
+  const act = a.dataset.tact, id = +a.closest('[data-tid]')?.dataset.tid;
+  if (act === 'keepall' || act === 'dropall') {
+    for (const t of session.terms.filter(t => t.status === 'suggested')) await api(`/api/sessions/${current}/terms`, {op: act === 'keepall' ? 'keep' : 'dismiss', id: t.id});
+    return refreshSide();
+  }
+  if (act === 'goto') {
+    const t = session.terms.find(x => x.id === id);
+    $('#termdlg').close();
+    if (branchFilter != null) setFilter(null);
+    const el = $(`#chat [data-msg="${t.msg_id}"]`) || $(`#chat [data-terms="${t.msg_id}"]`);
+    el?.scrollIntoView({block: 'center'});
+    el?.classList.add('flash'); setTimeout(() => el?.classList.remove('flash'), 1600);
+    return;
+  }
+  termOp(act, id);
+}
+
 function paint(s) {
   session = s;
   const chat = $('#chat');
@@ -1547,7 +1748,10 @@ function paint(s) {
     '<div id="empty">No messages yet.</div>';
   $('#map').innerHTML = s.kind === 'stream' ? renderBranches(s) : renderMap(s.state);
   if (s.kind === 'stream') {
-    miniGraph(s); refreshGraph(); renderJotList();
+    miniGraph(s); refreshGraph(); renderJotList(); updateTermBtn();
+    if ($('#termdlg').open) renderGlossary();
+    clearTimeout(termPoll);
+    if (s.terms?.some(t => t.status === 'defining')) termPoll = setTimeout(refreshSide, 2500);
     const n = openQs(s).length, jb = $('#jotbtn');
     if (jb) jb.querySelector('.n').textContent = n ? ` · ${n}` : '';
     clearTimeout(qPoll);
@@ -1629,6 +1833,7 @@ async function run(path, body, userText) {
     if (current === id) live.insertAdjacentHTML('beforeend', renderMsg({role: 'error', content: String(e.message || e)}));
   } finally { clearInterval(timer); waitStart = null; }
   if (current === id) { paint(await api('/api/sessions/' + id)); syncBoard(id); }
+  if (session?.kind === 'stream') for (const ms of [6000, 14000, 30000]) setTimeout(() => current === id && refreshSide(), ms);
   loadList();
   loadUsage();
 }
@@ -1677,6 +1882,11 @@ const PAPERS = {light: {bg: '#fffdf8', line: '#d6e2ee', margin: '#efcdc8', grid:
 const inkColor = c => board.theme === 'dark' ? DARK_INK[c] || c : c;
 let getStroke = null;
 $('#jotx').onclick = closeJot;
+$('#termpick').onmousedown = e => e.preventDefault();   // keep the selection
+$('#termpick').onclick = pickTerm;
+$('#termq').oninput = () => renderGlossary();
+$('#termgroup').onchange = e => { termGroup = e.target.value; localStorage.setItem('tutor-termgroup', termGroup); renderGlossary(); };
+$('#termdlg').onclick = e => { if (e.target.closest('[data-close]')) return $('#termdlg').close(); glossaryClick(e); };
 $('#ls').onclick = e => {
   const a = e.target.closest('[data-l]')?.dataset.l;
   if (a === 'close') $('#lessondlg').close();

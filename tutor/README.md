@@ -49,7 +49,18 @@ answer and suggests a grade you confirm (again / hard / good / easy, keys 1-4). 
 local graph at the top of the panel) is an Obsidian-style map: branches sized by turns and coloured
 by the tree they grew from, the concepts learned in each, split / prerequisite / relates / contrasts
 links, due and current rings; drag, zoom, search, Local mode with a depth, and a detail card per node
-(Show in stream, Continue, Resolve). On phones the session list is behind ☰. Tutor turns run on **Sonnet** (`TUTOR_MODEL` changes it); the
+(Show in stream, Continue, Resolve). On phones the session list is behind ☰. **Quick questions**: press Q (or
+**+ Question**) to jot down a question that pops into your head without leaving what you're doing.
+A background call (Sonnet, about a cent) rewrites it to stand on its own, adds a note for the tutor
+and files it under a branch (or a new topic); it appears in the panel and as a ◆ in the graph. The
+tutor brings open questions up when the conversation makes them answerable, or **Ask** puts one in
+the message box under its branch. **Plan a lesson** turns your open questions into a 2-6 step
+lesson ordered by prerequisites and aimed at your gaps; **Start lesson** hands it to the tutor,
+which follows it step by step in the stream (progress shows in the panel). **Terms**: after each turn the background notes call
+suggests up to 5 specific terms worth keeping (concepts, commands, functions, constants, flags, files,
+references) as chips under the reply; click one to keep it. Select any text in the chat for **+ Term**
+(defined in the context it came from). **Terms** (T) is the searchable glossary, grouped by topic,
+kind or A–Z, mirrored to `vault/Glossary.md` with links to the branch notes. Tutor turns run on **Sonnet** (`TUTOR_MODEL` changes it); the
 **Opus** button sends just the next message with Opus. Turns load no MCP servers
 (`--strict-mcp-config`): the tutor doesn't use your connectors. `server.py import-session <id>` copies an old session into the
 stream, split into branches by one Claude call (done for "Data alignment & linebench"). Old

@@ -100,3 +100,18 @@ the current question builds on an earlier branch, and grades that in `<state>` t
 
 Embeddings (word overlap first; add a local embedding model when there are hundreds of
 branches), a canvas view of the tree, teach mode.
+
+## Quick questions and lessons
+
+- `questions`: what the learner jotted (Q), filed in the background by one Sonnet call
+  (`file_question`): self-contained rewrite, a note for the tutor, branch or new topic, related
+  branches, concepts. Status filing → open → asked → answered (or dismissed). `build_context` lists
+  the most relevant open ones; the tutor raises one when it fits and reports `answered`.
+- `lessons`: `plan_lesson` turns open questions into 2-6 steps (goal, the questions it answers,
+  a diagnostic check, a hands-on activity), ordered by prerequisites, using branch notes to skip
+  what the learner knows and aim at past misconceptions. Starting one marks it active; its plan is
+  in every turn's memory until the tutor reports `lesson: {"done": true}` (or the learner ends it).
+- `terms`: the glossary. The librarian's notes call also returns up to 5 term suggestions per
+  batch (status suggested, attached to the tutor reply); the learner keeps or dismisses them. A
+  selection picked in the chat is defined by one Haiku call (`define_term`) using its message as
+  context. Saved terms are written to `vault/Glossary.md`, grouped by branch.
