@@ -2,7 +2,7 @@
 title: "Stream"
 tags: [transcript]
 created: 2026-12-16 23:12:15
-state: {"branch": 1}
+state: {"branch": 6, "skills": [{"name": "safe unaligned reads (memcpy)", "level": 1}]}
 ---
 
 # Stream
@@ -920,99 +920,67 @@ Overall, you're about halfway through the concepts behind *why* linebench exists
 
 **Question:** Run `./build/padding` in the old workspace (`sessions/2026-12-06-data-alignment-linebench`). Before you run it, predict `offsetof(x)` and `sizeof` for the normal struct and for the packed one.
 
-**You** · 2026-12-17 03:10:26 · ⑂ What linebench is for
+**You** · 2026-12-17 03:05:00 · ⑂ Struct padding and packed structs
 
-what is L1D referring to in linebench?
+quick question: why does memcpy into a local fix an unaligned read?
 
-> [!example]- Tutor ran Bash: `{"command": "cd /home/archusr/dev/experiments/sessions/2026-12-06-data-alignment-linebench && grep -n -i \"l1d\" *.c | head -30"}`
+**Tutor** · 2026-12-17 03:05:08 · ⑂ Struct padding and packed structs
+
+`memcpy` changes what you promise the compiler, not what the CPU does.
+
+- **The cast makes a false promise.** `*(uint16_t*)(buf+5)` tells the compiler that this address is a valid, aligned `uint16_t`. If it isn't, that's undefined behaviour. The compiler may then emit code that only works for aligned addresses, such as an aligned SIMD load, or a plain load that traps on a strict-alignment CPU.
+- **`memcpy` promises nothing.** `memcpy(&v, p, 2)` is defined as a byte-wise copy, so `p` can have any alignment. The compiler knows `v` is a local with good alignment and that the source has alignment 1. It picks whatever is safe for the target: on x86 that's usually a single `mov`, and on a strict-alignment CPU it's byte loads plus shifts. You get correct code either way, and no slower code on x86.
+
+**Question:** On x86 both versions often compile to the exact same `mov`. If the instruction is identical, what did `memcpy` actually change, and when would that difference show up?
+
+**You** · 2026-12-17 03:05:08 · ⑂ Struct padding and packed structs
+
+quick question: why does memcpy into a local fix an unaligned read?
+
+> [!example]- Tutor ran Bash: `{"command": "mkdir -p /home/archusr/dev/experiments/sessions/stream/alignment/build && cd /home/archusr/dev/experiments/sessions/stream/alignment && c`
+> ```
+> memcpy: 0x1234
+> cast:   0x1234
+> exit 0
+> ../RUN.md
+> ---
+> 
+> # Stream workspace
+> 
+> One subfolder per topic; one section per artifact.
+> ```
+
+> [!example]- Tutor ran Bash: `{"command": "sed -i 's|uint16_t b = \\*(uint16_t \\*)(buf + 5);|volatile int off = 5;\\n    uint16_t b = *(uint16_t *)(buf + off);|' unaligned_ubsan.c`
+> ```
+> unaligned_ubsan.c:13:14: runtime error: load of misaligned address 0x7ffdc02782e5 for type 'uint16_t', which requires 2 byte alignment
+> 0x7ffdc02782e5: note: pointer points here
+>  01 02 03 04 34 12 07  00 00 00 00 00 00 00 00  00 20 01 00 00 00 00 00  00 85 88 8d 31 d4 9b ff  b0
+>              ^ 
+> exit 1
+> ```
+
+> [!example]- Tutor ran Bash: `{"command": "cd /home/archusr/dev/experiments/sessions/stream && cat >> RUN.md <<'EOF'\n\n## alignment/unaligned_ubsan.c\n\nReads the same 2 bytes at `
 > ```
 > (Bash completed with no output)
 > ```
 
-> [!example]- Tutor ran Bash: `{"command": "ls; grep -rn -i \"l1d\" . --include=* 2>/dev/null | grep -v '^./build' | head -20"}`
-> ```
-> RUN.md
-> TRANSCRIPT.md
-> build
-> padding.c
-> splitread.c
-> whiteboard.json
-> whiteboard.png
-> TRANSCRIPT.md:15:    size_t size = NLINES * l1d_line_sz + l1d_line_sz;
-> TRANSCRIPT.md:26:1. **Buffer sizing**: why `NLINES * l1d_line_sz + l1d_line_sz`
-> TRANSCRIPT.md:32:7. **Offsets and line crossing**: the offset list and the `offs[i] + 8 > l1d_line_sz` test
-> TRANSCRIPT.md:37:**Question 1:** Suppose the line size is 64 bytes. `chase` reads 8 bytes starting at `buf + k*64 + off`, where `k` goes up to 255 and `off` can be as large as 63. What's the highest byte address (relative to `buf`) that a load can touch? Given that, why does the code add one extra `l1d_line_sz` to `size`?
-> TRANSCRIPT.md:132:> #define NLINES 256      /* power of two; NLINES * l1d_line_sz must fit in L1d */
-> TRANSCRIPT.md:144:> static uint64_t chase(const uint8_t *buf, size_t l1d_line_sz, size_t off, long iters, uint64_t zero){
-> TRANSCRIPT.md:148:>         const uint8_t *p = buf + k * l1d_line_sz + off + (v & zero);  /* depends on previous load */
-> TRANSCRIPT.md:156:>     long l1d_line_sz = sysconf(_SC_LEVEL1_DCACHE_LINESIZE);
-> TRANSCRIPT.md:157:>     if (l1d_line_sz == -1) {
-> TRANSCRIPT.md:162:>     printf("L1d line size: %zu bytes\n", l1d_line_sz);
-> TRANSCRIPT.md:165:> 9:#define NLINES 256      /* power of two; NLINES * l1d_line_sz must fit in L1d */
-> TRANSCRIPT.md:169:> 41:    size_t size = NLINES * l1d_line_sz + l1d_line_sz;
-> TRANSCRIPT.md:181:>     size_t size = NLINES * l1d_line_sz + l1d_line_sz;
-> TRANSCRIPT.md:186:>     sink += chase(buf, l1d_line_sz, 0, ITERS / 4, zero);   /* warm up */
-> TRANSCRIPT.md:191:>     for (size_t o = l1d_line_sz - 12; o < l1d_line_sz; o++) offs[n++] = o;
-> TRANSCRIPT.md:198:>             sink += chase(buf, l1d_line_sz, offs[i], ITERS, zero);
-> TRANSCRIPT.md:203:>                offs[i] + 8 > l1d_line_sz ? "   <- crosses line" : "");
-> TRANSCRIPT.md:910:2. **Go back to the very first thing you asked about.** The linebench buffer setup (`NLINES * l1d_line_sz + l1d_line_sz`, `aligned_alloc(4096, …)`, and so on), now that we have the alignment background.
-> ```
+**Tutor** · 2026-12-17 03:05:31 · ⑂ Struct padding and packed structs
 
-**Tutor** · 2026-12-17 03:10:35 · ⑂ What linebench is for
+You asked this one just before, so here's the short version, followed by something you can run to see it for yourself.
 
-`L1D` is the **level-1 data cache**, the smallest and fastest cache on the CPU core. It holds data, as opposed to the L1I cache, which holds instructions. The code writes it as `l1d_line_sz`, and the cache's own documentation spells it "L1d".
+**The fix doesn't change the hardware's behaviour. It changes what you've promised the compiler.**
 
-In linebench, `l1d_line_sz` is the size of one cache line in that cache. It comes from this call:
+- `*(uint16_t*)(buf+5)` tells the compiler "this address is a properly aligned `uint16_t`." That's false, which makes it undefined behaviour. The compiler may then generate code that only works when the promise holds.
+- `memcpy(&v, buf+5, 2)` is defined as a byte copy, so it promises nothing about the alignment of `buf+5`. The compiler picks a load that's safe for the target. On x86 that's still a single `mov`, so it costs you nothing.
 
-```c
-sysconf(_SC_LEVEL1_DCACHE_LINESIZE)
-```
-
-On your machine that's 64 bytes, and the program prints it as `L1d line size: 64 bytes`.
-
-It shows up in two other places:
-- **`NLINES * l1d_line_sz`** gives the buffer size. The comment says it "must fit in L1d". The benchmark touches 256 lines, so the whole buffer has to sit inside the L1D cache. If it didn't, the loads would miss the cache and the timings would measure memory, not line splits.
-- **`offs[i] + 8 > l1d_line_sz`** is the "crosses line" test. An 8-byte load starting at that offset runs past the end of the line.
-
-**Question:** The benchmark wants the whole buffer to stay inside L1D. If the buffer were much bigger than L1D, which cost would end up in the timings, and why would that hide the split penalty you're trying to measure?
-
-**You** · 2026-12-17 03:10:46 · ⑂ What linebench is for
-
-how can i print l1d size?
-
-**Tutor** · 2026-12-17 03:10:53 · ⑂ What linebench is for
-
-Three ways, from quickest to most like what linebench does.
-
-**1. From the shell:**
+On x86 both lines often compile to the same instruction, so you can't see the difference by looking at the output. A checker that enforces the C rules can catch it, though. I wrote `alignment/unaligned_ubsan.c`, which reads the same two bytes both ways, and compiled it with UBSan's alignment check:
 
 ```sh
-getconf -a | grep -i LEVEL1_DCACHE
+cd alignment && mkdir -p build
+cc -O0 -g -fsanitize=alignment -fno-sanitize-recover=alignment unaligned_ubsan.c -o build/unaligned_ubsan
+./build/unaligned_ubsan; echo "exit $?"
 ```
 
-This prints the size, the line size and the associativity of L1D.
+Run it and look at which of the two reads gets flagged and which doesn't.
 
-**2. With `lscpu`, which shows a per-core size:**
-
-```sh
-lscpu -C=NAME,ONE-SIZE,ALL-SIZE | head
-```
-
-**3. In C, the same call linebench uses:**
-
-```c
-#include <stdio.h>
-#include <unistd.h>
-
-int main(void) {
-    printf("L1d size:      %ld bytes\n", sysconf(_SC_LEVEL1_DCACHE_SIZE));
-    printf("L1d line size: %ld bytes\n", sysconf(_SC_LEVEL1_DCACHE_LINESIZE));
-    return 0;
-}
-```
-
-`sysconf` can return 0 or -1 on some systems if the value isn't known. Check the return value before you rely on it.
-
-Once you have the size, you can check the claim in linebench. How many bytes does `NLINES * l1d_line_sz` come to, and does it fit?
-
-That also helps with the question I left open. If the buffer were much bigger than L1D, which cost would end up in the timings, and why would that hide the split penalty?
+**Question:** The bytes and the address are identical in both reads, and on this CPU both reads return `0x1234`. So what exactly is UBSan objecting to in the cast version? Is it something the CPU did, or something the program claimed?
