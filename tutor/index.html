@@ -266,6 +266,38 @@
   details.card.review .g-again { color: var(--err); } details.card.review .g-hard { color: var(--warn); }
   details.card.review .rb { padding: 8px 10px; border-top: 1px solid var(--line); font-size: 13px; }
   details.card.review .rb p { margin: 0 0 6px; }
+  /* graph view (Obsidian-style) */
+  #graphdlg { width: calc(100vw - 24px); height: calc(100vh - 24px); max-width: none; max-height: none; padding: 0; overflow: hidden; }
+  #graphdlg .gv { display: flex; flex-direction: column; height: 100%; }
+  #graphdlg .gtop { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-bottom: 1px solid var(--line); font-size: 13px; flex-wrap: wrap; }
+  #graphdlg .gtop label { display: inline-flex; align-items: center; gap: 4px; margin: 0; color: var(--text); font-size: 13px; }
+  #graphdlg .gtop label[hidden] { display: none; }
+  #graphdlg .gtop .sp { flex: 1; }
+  #graphdlg .gtop input[type=search] { width: 200px; padding: 3px 8px; }
+  #graphdlg .gtop input[type=range] { width: 80px; }
+  #graphdlg .gtop button { padding: 2px 12px; }
+  #graphdlg .gbody { position: relative; flex: 1; min-height: 0; }
+  #gcv { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; display: block; }
+  #gcard { position: absolute; top: 12px; right: 12px; width: min(340px, calc(100% - 24px)); max-height: calc(100% - 24px); overflow: auto;
+           background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; font-size: 13px;
+           box-shadow: 0 6px 24px rgb(0 0 0 / .2); }
+  #gcard h4 { margin: 2px 0 6px; font-size: 16px; line-height: 1.3; }
+  #gcard p { margin: 0 0 8px; }
+  #gcard .meta { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; margin-top: 8px; }
+  #gcard .meta b.w, .glegend .w { color: var(--warn); } .glegend .a { color: var(--accent); } .glegend .e { color: var(--err); }
+  #gcard ul { margin: 4px 0; padding-left: 18px; }
+  #gcard .lnk { border: 0; background: none; padding: 0; color: var(--accent); text-align: left; font-size: 13px; }
+  #gcard .lnk:hover { text-decoration: underline; }
+  #gcard .sks { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 4px; }
+  #gcard .lvl { display: flex; gap: 3px; align-items: center; } #gcard .lvl i { width: 18px; height: 6px; border-radius: 3px; background: var(--line); }
+  #gcard .lvl i.on { background: var(--accent); } #gcard .lvl span { margin-left: 6px; color: var(--muted); }
+  #gcard .acts { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 12px; }
+  #gcard .acts button { font-size: 12px; padding: 3px 10px; }
+  .glegend { position: absolute; left: 12px; bottom: 10px; font-size: 11px; color: var(--muted); pointer-events: none; line-height: 1.7; }
+  .minigraph { position: relative; border: 1px solid var(--line); border-radius: 8px; margin-bottom: 12px; height: 170px; }
+  .minigraph canvas { width: 100%; height: 100%; display: block; touch-action: none; }
+  .minigraph button { position: absolute; top: 5px; right: 5px; font-size: 11px; padding: 0 8px; line-height: 1.6; }
+  @media (max-width: 640px) { .glegend { display: none; } #gcard { top: auto; bottom: 12px; max-height: 50%; } }
   @media (max-width: 960px) {
     #map { display: none; }
     #mapbtn { display: inline-block; }
@@ -293,6 +325,20 @@
     <code>~/dev/experiments/sessions/</code>.</div>
 </main>
 
+<dialog id="graphdlg"><div class="gv">
+  <div class="gtop"><b>Graph</b>
+    <input type="search" id="gq" placeholder="Search  ( / )" autocomplete="off">
+    <label title="Show the concepts (skills) learned in each branch"><input type="checkbox" id="gconcepts"> Concepts</label>
+    <label title="Only what is near the selected or current branch"><input type="checkbox" id="glocal"> Local</label>
+    <label id="gdepthl" title="How many hops out">depth <input type="range" id="gdepth" min="1" max="4"></label>
+    <span class="sp"></span>
+    <button id="gfit" title="Fit everything (F)">Fit</button>
+    <button id="gclose" title="Close (Esc)">Close</button></div>
+  <div class="gbody"><canvas id="gcv"></canvas><div id="gcard" hidden></div>
+    <div class="glegend">● open · ◯ paused · faded = resolved · <span class="w">dashed ring = due</span> · <span class="a">ring = current</span><br>
+      — split from · → prerequisite · - - relates · ··· example · <span class="e">red = contrasts</span> · grey dots = concepts<br>
+      drag to move · scroll to zoom · click for details · double-click to open in the stream</div></div>
+</div></dialog>
 <dialog id="revdlg"><div class="rv" id="rv"></div></dialog>
 <dialog id="dlg">
   <form method="dialog" id="newform">
@@ -502,7 +548,8 @@ function renderBranches(s) {
       'Nothing due'}<button class="${due.length ? 'primary' : ''}" data-review>${due.length ? 'Review' : 'Review early'}</button></div>
     <div class="st">${next ? `next: ${esc(next.title)} ${relTime(next.due, s.now)}` : due.length ? '' : 'Branches join the schedule once you’ve shown you understand them.'}
     ${st.n ? `<br>last 30 days: recalled ${st.ok}/${st.n}` : ''}</div></div>`;
-  return revbox + `<h3>Branches</h3>` + (roots.length ? `<div class="tree">${roots.map(row).join('')}</div>`
+  const mg = s.branches.length ? `<div class="minigraph" title="Local graph: click to open the full graph (G)"><canvas id="mgcv"></canvas><button data-graph>Graph</button></div>` : '';
+  return mg + revbox + `<h3>Branches</h3>` + (roots.length ? `<div class="tree">${roots.map(row).join('')}</div>`
       : '<div class="legend">Ask anything. The tutor files each turn under a branch and starts new ones when you pivot.</div>') +
     `<h3 class="sk">Skills${focus != null && branchById(focus) ? ` · ${esc(branchById(focus).title)}` : ''}</h3>` +
     (sk.length ? sk.map(k => `<div class="skill"><div class="row"><span class="n">${esc(k.name)}</span><span>${k.level == null ? '?' : k.level}/5</span></div>
@@ -642,6 +689,11 @@ function openChipMenu(chip) {
 }
 document.addEventListener('pointerdown', e => { if (!e.target.closest('#chipmenu, .chip')) closeChipMenu(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeChipMenu(); $('#map')?.classList.remove('show'); } });
+document.addEventListener('keydown', e => {
+  if (e.key !== 'g' || e.ctrlKey || e.metaKey || e.altKey || e.target.isContentEditable || /^(TEXTAREA|INPUT|SELECT)$/.test(e.target.tagName)) return;
+  if (document.querySelector('dialog[open]') || ($('#board') && !$('#board').hidden)) return;
+  if (session?.kind === 'stream') { e.preventDefault(); openGraph(); }
+});
 
 // ---------- sidebar: sessions + usage ----------
 function progress(state) {
@@ -704,6 +756,7 @@ async function open(id) {
     <div id="head"><div class="ttl"><h2>${esc(s.title)}</h2>
       <div class="sub mono" id="sub"></div></div>
       <button id="boardbtn" title="Scratch-pad whiteboard, saved in the session workspace">Whiteboard</button>
+      ${s.kind === 'stream' ? '<button id="graphbtn" title="Graph of all branches and concepts (G)">Graph</button>' : ''}
       ${s.kind === 'stream' ? '<button id="revbtn" title="Focused review: one recall question at a time">Review</button>' : ''}
       <button id="mapbtn" title="Branches and skills">${s.kind === 'stream' ? 'Branches' : 'Skills'}</button>
       <button id="export" title="${s.kind === 'stream' ? 'Write or update topic notes in ~/dev/experiments/vault from the branch notes' : 'Write a session note and topic notes into ~/dev/experiments/vault'}">${s.kind === 'stream' ? 'Update topic notes' : 'Export to vault'}</button></div>
@@ -767,6 +820,7 @@ async function open(id) {
     onCodeButton(e);
   };
   $('#map').onclick = e => {
+    if (e.target.closest('[data-graph]')) { $('#map').classList.remove('show'); return openGraph(); }
     if (e.target.closest('[data-review]')) {
       $('#map').classList.remove('show');
       return openReview(!session.branches.some(b => b.due && b.due <= session.now));
@@ -778,6 +832,7 @@ async function open(id) {
     $('#map').classList.remove('show');   // the narrow-screen overlay closes once you pick
   };
   $('#mapbtn').onclick = () => $('#map').classList.toggle('show');
+  if ($('#graphbtn')) $('#graphbtn').onclick = () => openGraph();
   if ($('#revbtn')) $('#revbtn').onclick = () => openReview(!session.branches.some(b => b.due && b.due <= session.now));
   $('#hintbar').onclick = e => { if (e.target.closest('[data-hint]')) setHint(null); };
   if ($('#newbranch')) $('#newbranch').onclick = () => setHint(branchHint === 'new' ? null : 'new');
@@ -786,6 +841,395 @@ async function open(id) {
   $('#newcell').onclick = newScratchCell;
   initBoard(id);
   loadList();
+}
+
+// ---------- graph view (Obsidian-style): branches, their links, and the concepts in them ----------
+// Nodes are branches (size = turns, colour = the tree they grew from) and, optionally, concepts
+// (skills, size = level). Edges: split-from, the tutor's typed links, concept-in-branch.
+// Layout is a small force simulation; positions persist per session so the map stays familiar.
+let graphOpts = {concepts: true, local: false, depth: 2, ...JSON.parse(localStorage.getItem('tutor-graph') || '{}')};
+const graphPos = new Map();   // node id -> {x, y}
+let graphPosSid = null, bigGraph = null;
+function loadGraphPos(sid) {
+  if (graphPosSid === sid) return;
+  graphPosSid = sid; graphPos.clear();
+  try { for (const [k, v] of Object.entries(JSON.parse(localStorage.getItem('tutor-graphpos-' + sid) || '{}'))) graphPos.set(k, v); } catch {}
+}
+function saveGraphPos() {
+  if (graphPosSid == null) return;
+  const o = {};
+  for (const [k, v] of graphPos) o[k] = {x: Math.round(v.x), y: Math.round(v.y)};
+  localStorage.setItem('tutor-graphpos-' + graphPosSid, JSON.stringify(o));
+}
+function graphColors() {
+  const v = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  return {bg: v('--bg'), text: v('--text'), muted: v('--muted'), line: v('--line'), accent: v('--accent'),
+          warn: v('--warn'), err: v('--err'), panel: v('--panel'), dark: matchMedia('(prefers-color-scheme: dark)').matches};
+}
+function graphData(s, {concepts, local, depth, focus}) {
+  const byId = new Map(s.branches.map(b => [b.id, b]));
+  const root = b => { const seen = new Set(); while (b.parent_id && byId.has(b.parent_id) && !seen.has(b.id)) { seen.add(b.id); b = byId.get(b.parent_id); } return b.id; };
+  const count = new Map();
+  for (const m of s.messages) if (m.role === 'user' && m.branch_id) count.set(m.branch_id, (count.get(m.branch_id) || 0) + 1);
+  const cur = currentBranch(s);
+  let nodes = s.branches.map(b => ({id: 'b' + b.id, kind: 'branch', b, label: b.title, h: hue(root(b)),
+    n: count.get(b.id) || 0, r: 6 + 2.4 * Math.sqrt(count.get(b.id) || 0),
+    due: !!(b.due && b.due <= s.now), cur: b.id === cur}));
+  let edges = [];
+  for (const b of s.branches) if (b.parent_id && byId.has(b.parent_id)) edges.push({a: 'b' + b.parent_id, b: 'b' + b.id, kind: 'split'});
+  for (const l of s.links) if (byId.has(l.a) && byId.has(l.b)) edges.push({a: 'b' + l.a, b: 'b' + l.b, kind: l.kind, note: l.note});
+  if (concepts) for (const k of s.skills) {
+    nodes.push({id: 's' + k.name, kind: 'skill', k, label: k.name, r: 3.5 + (k.level || 0) * 0.9});
+    if (byId.has(k.branch_id)) edges.push({a: 'b' + k.branch_id, b: 's' + k.name, kind: 'concept'});
+  }
+  if (local && focus != null && byId.has(focus)) {   // Obsidian's local graph: n hops from the focus
+    const adj = new Map(nodes.map(n => [n.id, []]));
+    for (const e of edges) { adj.get(e.a)?.push(e.b); adj.get(e.b)?.push(e.a); }
+    const keep = new Set(['b' + focus]);
+    let front = ['b' + focus];
+    for (let d = 0; d < depth; d++) {
+      const nx = [];
+      for (const id of front) for (const o of adj.get(id) || []) if (!keep.has(o)) { keep.add(o); nx.push(o); }
+      front = nx;
+    }
+    nodes = nodes.filter(n => keep.has(n.id));
+    edges = edges.filter(e => keep.has(e.a) && keep.has(e.b));
+  }
+  return {nodes, edges};
+}
+
+class Graph {
+  constructor(canvas, {mini = false, onPick, onOpen} = {}) {
+    Object.assign(this, {cv: canvas, ctx: canvas.getContext('2d'), mini, onPick, onOpen,
+      k: 1, tx: 0, ty: 0, alpha: 0, autofit: true, raf: 0, fitted: false, hover: null, sel: null, query: '',
+      nodes: [], edges: [], byId: new Map(), adj: new Map(), ptrs: new Map()});
+    this.bind();
+    new ResizeObserver(() => { if (!this.fitted && this.nodes.length) this.fit(); this.draw(); }).observe(canvas);
+  }
+  setData({nodes, edges}) {
+    this.colors = graphColors();
+    const old = this.byId;
+    for (const n of nodes) {
+      const p = old.get(n.id) || graphPos.get(n.id);
+      if (p) { n.x = p.x; n.y = p.y; n.vx = n.vy = 0; n.fresh = false; continue; }
+      const e = edges.find(e => e.a === n.id || e.b === n.id);   // new nodes appear next to a neighbour
+      const nb = e && (old.get(e.a === n.id ? e.b : e.a) || graphPos.get(e.a === n.id ? e.b : e.a));
+      const a = Math.random() * 6.283, d = nb ? 25 + Math.random() * 20 : 60 + Math.random() * 160;
+      n.x = (nb?.x || 0) + Math.cos(a) * d; n.y = (nb?.y || 0) + Math.sin(a) * d; n.vx = n.vy = 0; n.fresh = true;
+    }
+    const changed = nodes.length !== old.size || nodes.some(n => !old.has(n.id));
+    this.nodes = nodes; this.edges = edges;
+    this.byId = new Map(nodes.map(n => [n.id, n]));
+    this.adj = new Map(nodes.map(n => [n.id, new Set()]));
+    for (const e of edges) { this.adj.get(e.a)?.add(e.b); this.adj.get(e.b)?.add(e.a); }
+    if (this.hover && !this.byId.has(this.hover.id)) this.hover = null;
+    if (this.sel) this.sel = this.byId.get(this.sel.id) || null;
+    if (nodes.some(n => n.fresh)) { this.alpha = 1; for (let i = 0; i < 300 && this.alpha > 0.03; i++) this.step(); this.remember(); }
+    if (!this.fitted || this.mini) this.fit();
+    if (changed) this.heat(0.3); else this.draw();
+  }
+  remember() { for (const n of this.nodes) graphPos.set(n.id, {x: n.x, y: n.y}); }
+  step() {
+    const N = this.nodes, a = this.alpha;
+    for (let i = 0; i < N.length; i++) for (let j = i + 1; j < N.length; j++) {
+      const p = N[i], q = N[j];
+      let dx = q.x - p.x, dy = q.y - p.y, d2 = dx * dx + dy * dy;
+      if (d2 < 1) { dx = Math.random() - .5; dy = Math.random() - .5; d2 = 1; }
+      if (d2 > 640000) continue;
+      const d = Math.sqrt(d2), f = (p.kind === 'skill' || q.kind === 'skill' ? 700 : 3200) * a / d2;
+      p.vx -= dx / d * f; p.vy -= dy / d * f; q.vx += dx / d * f; q.vy += dy / d * f;
+    }
+    for (const e of this.edges) {
+      const p = this.byId.get(e.a), q = this.byId.get(e.b);
+      if (!p || !q) continue;
+      const dx = q.x - p.x, dy = q.y - p.y, d = Math.hypot(dx, dy) || 1;
+      const L = (e.kind === 'concept' ? 40 : e.kind === 'split' ? 100 : 130) + p.r + q.r;
+      const f = (d - L) * 0.04 * a, fx = dx / d * f, fy = dy / d * f;
+      p.vx += fx; p.vy += fy; q.vx -= fx; q.vy -= fy;
+    }
+    for (const n of N) {
+      n.vx -= n.x * 0.006 * a; n.vy -= n.y * 0.006 * a;   // a gentle pull to the centre keeps islands near
+      if (n === this.drag) { n.vx = n.vy = 0; continue; }
+      n.vx *= 0.55; n.vy *= 0.55; n.x += n.vx; n.y += n.vy;
+    }
+    this.alpha *= 0.98;
+  }
+  heat(a = 0.4) {
+    this.alpha = Math.max(this.alpha, a);
+    if (!this.raf) this.raf = requestAnimationFrame(() => this.frame());
+  }
+  frame() {
+    this.raf = 0;
+    if (!this.cv.isConnected) return;
+    this.step();
+    if (!this.mini) this.remember();
+    if (this.autofit && !this.drag) this.fit(true); else this.draw();
+    if (this.alpha > 0.01 || this.drag) this.raf = requestAnimationFrame(() => this.frame());
+    else if (!this.mini) saveGraphPos();
+  }
+  fit(soft = false) {
+    const W = this.cv.clientWidth, H = this.cv.clientHeight;
+    if (!W || !H || !this.nodes.length) return;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const n of this.nodes) { x0 = Math.min(x0, n.x - n.r); y0 = Math.min(y0, n.y - n.r); x1 = Math.max(x1, n.x + n.r); y1 = Math.max(y1, n.y + n.r); }
+    const px = this.mini ? 110 : 260, py = this.mini ? 40 : 140;   // room for labels
+    const k = Math.min((W - px) / Math.max(x1 - x0, 1), (H - py) / Math.max(y1 - y0, 1), this.mini ? 1.2 : 2);
+    const tx = W / 2 - (x0 + x1) / 2 * k, ty = H / 2 - (y0 + y1) / 2 * k, e = soft ? 0.15 : 1;
+    this.k += (k - this.k) * e; this.tx += (tx - this.tx) * e; this.ty += (ty - this.ty) * e;
+    this.fitted = true;
+    this.draw();
+  }
+  toWorld(x, y) { return {x: (x - this.tx) / this.k, y: (y - this.ty) / this.k}; }
+  hit(x, y) {
+    const w = this.toWorld(x, y);
+    let best = null, bd = Infinity;
+    for (const n of this.nodes) {
+      const d = Math.hypot(n.x - w.x, n.y - w.y);
+      if (d < n.r + 6 / this.k && d < bd) { best = n; bd = d; }
+    }
+    return best;
+  }
+  bind() {
+    const cv = this.cv, pos = e => { const r = cv.getBoundingClientRect(); return {x: e.clientX - r.left, y: e.clientY - r.top}; };
+    cv.addEventListener('pointerdown', e => {
+      cv.setPointerCapture(e.pointerId);
+      const p = pos(e);
+      this.ptrs.set(e.pointerId, p);
+      this.down = {...p, moved: 0, node: this.hit(p.x, p.y)};
+      if (this.ptrs.size === 2) { this.down.node = null; this.drag = null; this.pinch = null; }
+      else if (this.down.node && !this.mini) { this.drag = this.down.node; this.heat(0.25); }
+    });
+    cv.addEventListener('pointermove', e => {
+      const p = pos(e), prev = this.ptrs.get(e.pointerId);
+      if (!prev) {   // hovering
+        const h = this.hit(p.x, p.y);
+        if (h !== this.hover) { this.hover = h; cv.style.cursor = h ? 'pointer' : this.mini ? 'default' : 'grab'; this.draw(); }
+        return;
+      }
+      this.ptrs.set(e.pointerId, p);
+      if (this.down) this.down.moved += Math.hypot(p.x - prev.x, p.y - prev.y);
+      if (this.mini) return;
+      if (this.ptrs.size === 2) {   // pinch: zoom about the midpoint
+        const [a, b] = [...this.ptrs.values()], d = Math.hypot(a.x - b.x, a.y - b.y), m = {x: (a.x + b.x) / 2, y: (a.y + b.y) / 2};
+        this.autofit = false;
+        if (this.pinch) { this.zoomAt(m.x, m.y, d / this.pinch.d); this.tx += m.x - this.pinch.m.x; this.ty += m.y - this.pinch.m.y; }
+        this.pinch = {d, m};
+        this.draw();
+      } else if (this.drag) {
+        const w = this.toWorld(p.x, p.y);
+        this.drag.x = w.x; this.drag.y = w.y;
+        this.heat(0.25);
+      } else {
+        this.tx += p.x - prev.x; this.ty += p.y - prev.y; this.autofit = false;
+        cv.style.cursor = 'grabbing';
+        this.draw();
+      }
+    });
+    const up = e => {
+      this.ptrs.delete(e.pointerId);
+      const d = this.down;
+      if (this.ptrs.size) return;
+      this.drag = null; this.pinch = null; this.down = null;
+      cv.style.cursor = this.hover ? 'pointer' : this.mini ? 'default' : 'grab';
+      if (!d || d.moved > 5 || e.type === 'pointercancel') return;
+      if (this.mini) return this.onOpen?.(d.node);
+      this.sel = d.node; this.draw(); this.onPick?.(d.node);
+    };
+    cv.addEventListener('pointerup', up);
+    cv.addEventListener('pointercancel', up);
+    cv.addEventListener('pointerleave', () => { if (!this.ptrs.size && this.hover) { this.hover = null; this.draw(); } });
+    cv.addEventListener('dblclick', e => { const p = pos(e), n = this.hit(p.x, p.y); if (n && !this.mini) this.onOpen?.(n); });
+    cv.addEventListener('wheel', e => {
+      if (this.mini) return;
+      e.preventDefault();
+      const p = pos(e);
+      this.zoomAt(p.x, p.y, Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015))); this.autofit = false;
+      this.draw();
+    }, {passive: false});
+  }
+  zoomAt(x, y, f) {
+    const k = Math.min(6, Math.max(0.15, this.k * f));
+    this.tx = x - (x - this.tx) * k / this.k; this.ty = y - (y - this.ty) * k / this.k; this.k = k;
+  }
+  draw() {
+    const cv = this.cv, c = this.ctx, dpr = devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+    if (!W || !H) return;
+    if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+    const col = this.colors || (this.colors = graphColors());
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    c.clearRect(0, 0, W, H);
+    const focus = this.hover || this.sel;
+    const near = focus ? new Set([focus.id, ...(this.adj.get(focus.id) || [])]) : null;
+    const q = this.query.trim().toLowerCase();
+    const match = n => !q || n.label.toLowerCase().includes(q);
+    const nodeColor = n => n.kind === 'skill' ? col.muted : `hsl(${n.h} ${col.dark ? '42% 62%' : '45% 40%'})`;
+    c.save();
+    c.translate(this.tx, this.ty); c.scale(this.k, this.k);
+    const px = 1 / this.k;
+    for (const e of this.edges) {   // edges first, trimmed to the node rims
+      const p = this.byId.get(e.a), r = this.byId.get(e.b);
+      if (!p || !r) continue;
+      const lit = near && (e.a === focus.id || e.b === focus.id);
+      const dim = (near && !lit) || (q && !(match(p) && match(r)));
+      const dx = r.x - p.x, dy = r.y - p.y, d = Math.hypot(dx, dy) || 1, ux = dx / d, uy = dy / d;
+      const x0 = p.x + ux * p.r, y0 = p.y + uy * p.r, x1 = r.x - ux * (r.r + 2 * px), y1 = r.y - uy * (r.r + 2 * px);
+      c.globalAlpha = dim ? 0.1 : lit ? 0.95 : e.kind === 'concept' ? 0.35 : 0.6;
+      c.strokeStyle = lit ? col.accent : e.kind === 'contrasts' ? col.err : col.muted;
+      c.lineWidth = (e.kind === 'split' ? 1.6 : e.kind === 'concept' ? 0.8 : 1.2) * (lit ? 1.4 : 1) * px;
+      c.setLineDash(e.kind === 'relates' ? [5 * px, 4 * px] : e.kind === 'example' || e.kind === 'concept' ? [1.5 * px, 3 * px] : []);
+      c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1, y1); c.stroke();
+      if (e.kind === 'prereq') {   // arrow: a is needed for b
+        const s = 7 * px;
+        c.setLineDash([]); c.fillStyle = c.strokeStyle;
+        c.beginPath(); c.moveTo(x1, y1); c.lineTo(x1 - ux * s - uy * s * .55, y1 - uy * s + ux * s * .55);
+        c.lineTo(x1 - ux * s + uy * s * .55, y1 - uy * s - ux * s * .55); c.closePath(); c.fill();
+      }
+    }
+    c.setLineDash([]);
+    for (const n of this.nodes) {
+      const dim = (near && !near.has(n.id)) || (q && !match(n));
+      const base = dim ? 0.15 : 1;
+      c.globalAlpha = base * (n.kind === 'branch' && n.b.status === 'resolved' ? 0.55 : 1);
+      c.beginPath(); c.arc(n.x, n.y, n.r, 0, 6.2832);
+      if (n.kind === 'branch' && n.b.status === 'paused') {   // paused: hollow
+        c.fillStyle = col.bg; c.fill(); c.lineWidth = 2.2 * px; c.strokeStyle = nodeColor(n); c.stroke();
+      } else { c.fillStyle = nodeColor(n); c.fill(); }
+      c.globalAlpha = base;
+      const ring = (rr, color, w, dash = []) => { c.setLineDash(dash); c.beginPath(); c.arc(n.x, n.y, rr, 0, 6.2832); c.lineWidth = w * px; c.strokeStyle = color; c.stroke(); c.setLineDash([]); };
+      let rr = n.r + 3 * px;
+      if (n.due) { ring(rr, col.warn, 1.6, [3 * px, 2.5 * px]); rr += 3.5 * px; }
+      if (n.cur) { ring(rr, col.accent, 2); rr += 3.5 * px; }
+      if (n === this.sel) ring(rr, col.text, 1.4);
+    }
+    c.restore();
+    // labels in screen space, so text stays crisp and the same size at any zoom
+    const fade = this.mini ? 1 : Math.min(1, Math.max(0, (this.k - 0.55) / 0.35));
+    c.textAlign = 'center'; c.textBaseline = 'top';
+    for (const n of this.nodes) {
+      const isNear = near?.has(n.id), hit = q && match(n);
+      let a = n.kind === 'skill' ? fade * 0.8 : fade;
+      if (isNear || hit || n === this.sel || n.cur) a = 1;
+      if ((near && !isNear) || (q && !hit)) a = Math.min(a, 0.12);
+      if (a < 0.05) continue;
+      if (this.mini && n.kind === 'branch' && !n.cur && n !== this.hover) a = Math.min(a, 0.75);
+      const big = n === focus;
+      let t = n.label;
+      const max = big ? 60 : this.mini ? 22 : 30;
+      if (t.length > max) t = t.slice(0, max - 1) + '…';
+      c.globalAlpha = a;
+      c.font = `${big ? 600 : 400} ${n.kind === 'skill' ? 11 : this.mini ? 11 : 12.5}px ui-sans-serif, system-ui, sans-serif`;
+      c.fillStyle = n.kind === 'skill' ? col.muted : col.text;
+      const x = n.x * this.k + this.tx, y = (n.y + n.r) * this.k + this.ty + 4;
+      c.lineWidth = 3; c.strokeStyle = col.bg; c.lineJoin = 'round';
+      c.strokeText(t, x, y); c.fillText(t, x, y);
+      if (n.kind === 'skill' && n.k.level != null && (isNear || this.k > 1.1)) { c.font = '10px ui-sans-serif, system-ui, sans-serif'; c.fillText(`${n.k.level}/5`, x, y + 13); }
+    }
+    c.globalAlpha = 1;
+  }
+}
+
+function graphInstance() { return bigGraph; }   // for tests and the console
+function graphFocus(s) { return branchFilter ?? currentBranch(s); }
+function openGraph(selId = null) {
+  const dlg = $('#graphdlg');
+  if (!session || session.kind !== 'stream') return;
+  loadGraphPos(session.id);
+  if (!dlg.open) dlg.showModal();
+  if (!bigGraph) {
+    bigGraph = new Graph($('#gcv'), {onPick: n => graphCard(n), onOpen: n => n.kind === 'branch' ? graphGo(n.b.id, 'filter') : null});
+    const save = () => localStorage.setItem('tutor-graph', JSON.stringify(graphOpts));
+    $('#gq').oninput = e => { bigGraph.query = e.target.value; bigGraph.draw(); };
+    $('#gq').onkeydown = e => {
+      if (e.key !== 'Enter') return;
+      const q = e.target.value.trim().toLowerCase(), n = bigGraph.nodes.find(n => n.label.toLowerCase().includes(q));
+      if (n) { bigGraph.sel = n; graphCard(n); bigGraph.draw(); }
+    };
+    $('#gconcepts').onchange = e => { graphOpts.concepts = e.target.checked; save(); refreshGraph(); };
+    $('#glocal').onchange = e => { graphOpts.local = e.target.checked; save(); bigGraph.autofit = true; bigGraph.fitted = false; refreshGraph(); };
+    $('#gdepth').oninput = e => { graphOpts.depth = +e.target.value; save(); bigGraph.autofit = true; bigGraph.fitted = false; refreshGraph(); };
+    $('#gfit').onclick = () => { bigGraph.autofit = true; bigGraph.fit(); };
+    $('#gclose').onclick = () => dlg.close();
+    $('#gcard').onclick = e => {
+      const b = e.target.closest('[data-g]');
+      if (!b) return;
+      const i = b.dataset.g.indexOf(':'), act = b.dataset.g.slice(0, i), id = b.dataset.g.slice(i + 1);
+      if (act === 'sel') { const n = bigGraph.byId.get(id); bigGraph.sel = n; graphCard(n); bigGraph.draw(); }
+      else graphGo(+id, act);
+    };
+    dlg.addEventListener('close', () => { saveGraphPos(); if (session) paint(session); });
+    dlg.addEventListener('keydown', e => {
+      if (/^(INPUT|TEXTAREA)$/.test(e.target.tagName)) return;
+      if (e.key === 'f') { bigGraph.autofit = true; bigGraph.fit(); }
+      if (e.key === '/') { e.preventDefault(); $('#gq').focus(); }
+    });
+  }
+  $('#gconcepts').checked = graphOpts.concepts;
+  $('#glocal').checked = graphOpts.local;
+  $('#gdepth').value = graphOpts.depth;
+  bigGraph.sel = null;
+  refreshGraph();
+  const n = selId && bigGraph.byId.get(selId);
+  if (n) { bigGraph.sel = n; bigGraph.draw(); }
+  graphCard(n || null);
+}
+function refreshGraph() {
+  if (!bigGraph || !$('#graphdlg').open || !session) return;
+  $('#gdepthl').hidden = !graphOpts.local;
+  const focus = (bigGraph.sel?.kind === 'branch' ? bigGraph.sel.b.id : null) ?? graphFocus(session);
+  bigGraph.setData(graphData(session, {...graphOpts, focus}));
+  if (!bigGraph.fitted) bigGraph.fit();
+  if (bigGraph.sel) graphCard(bigGraph.sel);
+}
+function graphCard(n) {
+  const card = $('#gcard');
+  if (!n) { card.hidden = true; return; }
+  card.hidden = false;
+  if (n.kind === 'skill') {
+    const b = branchById(n.k.branch_id);
+    card.innerHTML = `<div class="meta">concept</div><h4>${esc(n.k.name)}</h4>
+      <div class="lvl">${[1,2,3,4,5].map(i => `<i class="${n.k.level >= i ? 'on' : ''}"></i>`).join('')} <span>${n.k.level ?? '?'}/5</span></div>
+      ${b ? `<div class="meta">learned in</div><button class="lnk" data-g="sel:b${b.id}">⑂ ${esc(b.title)}</button>` : ''}`;
+    return;
+  }
+  const b = n.b, notes = b.notes || {}, s = session;
+  const lk = s.links.filter(l => l.a === b.id || l.b === b.id).map(l => {
+    const oid = l.a === b.id ? l.b : l.a, o = branchById(oid);
+    if (!o) return '';
+    const rel = l.kind === 'prereq' ? (l.a === b.id ? 'needed for' : 'needs') : l.kind;
+    return `<li>${esc(rel)} <button class="lnk" data-g="sel:b${o.id}">${esc(o.title)}</button></li>`;
+  }).join('');
+  const parent = branchById(b.parent_id), kids = s.branches.filter(x => x.parent_id === b.id);
+  const sk = s.skills.filter(k => k.branch_id === b.id);
+  const list = (t, xs) => xs?.length ? `<div class="meta">${t}</div><ul>${xs.slice(0, 4).map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '';
+  card.innerHTML = `<div class="meta">branch #${b.id} · ${b.status} · ${n.n} turn${n.n === 1 ? '' : 's'}${b.due ? ` · review ${b.due <= s.now ? '<b class="w">due</b>' : relTime(b.due, s.now)}` : ''}</div>
+    <h4>${esc(b.title)}</h4>
+    ${b.left_off ? `<p>${esc(b.left_off)}</p>` : ''}
+    ${list('insights', notes.insights)}${list('open questions', notes.open_questions)}
+    ${parent || kids.length || lk ? `<div class="meta">connections</div><ul>
+      ${parent ? `<li>split from <button class="lnk" data-g="sel:b${parent.id}">${esc(parent.title)}</button></li>` : ''}
+      ${kids.map(k => `<li>branched into <button class="lnk" data-g="sel:b${k.id}">${esc(k.title)}</button></li>`).join('')}${lk}</ul>` : ''}
+    ${sk.length ? `<div class="meta">concepts</div><div class="sks">${sk.map(k => `<button class="lnk" data-g="sel:s${esc(k.name)}">${esc(k.name)} <small>${k.level ?? '?'}/5</small></button>`).join('')}</div>` : ''}
+    <div class="acts"><button class="primary" data-g="filter:${b.id}" title="Close the graph and show only this branch in the stream">Show in stream</button>
+      <button data-g="continue:${b.id}" title="Your next message continues this branch">Continue</button>
+      <button data-g="${b.status === 'resolved' ? 'open' : 'resolved'}:${b.id}">${b.status === 'resolved' ? '↺ Reopen' : '✓ Resolve'}</button></div>`;
+}
+async function graphGo(id, act) {
+  if (act === 'filter' || act === 'continue') {
+    $('#graphdlg').close();
+    if (act === 'filter') { branchFilter = null; return setFilter(id); }
+    return setHint(id);
+  }
+  await api(`/api/sessions/${current}/branch`, {id, status: act});
+  paint(await api('/api/sessions/' + current));
+}
+function miniGraph(s) {   // the local graph at the top of the branch panel
+  const cv = $('#mgcv');
+  if (!cv) return;
+  loadGraphPos(s.id);
+  const focus = graphFocus(s);
+  const data = graphData(s, {concepts: false, local: focus != null, depth: 1, focus});
+  const g = new Graph(cv, {mini: true, onOpen: n => openGraph(n?.id || (focus != null ? 'b' + focus : null))});
+  requestAnimationFrame(() => g.setData(data));
 }
 
 function paint(s) {
@@ -810,6 +1254,7 @@ function paint(s) {
     (s.busy ? `<div class="msg"><div class="who">tutor</div><div class="bubble thinking" id="wait">thinking…</div></div>` : '') ||
     '<div id="empty">No messages yet.</div>';
   $('#map').innerHTML = s.kind === 'stream' ? renderBranches(s) : renderMap(s.state);
+  if (s.kind === 'stream') { miniGraph(s); refreshGraph(); }
   renderHint();
   const rb = $('#revbtn');
   if (rb && s.kind === 'stream') {
