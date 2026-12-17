@@ -10,9 +10,9 @@ _Generated from the tutor's memory; edits here are overwritten._
 
 Split from [[Branches/4 Why aligned values never split a line|Why aligned values never split a line]].
 
-The learner asked about data already in a line, and the tutor introduced struct padding with struct {uint8_t c; uint64_t x;}. The learner asked how a byte at offset 0 and a qword at offset 8 can coexist, and the tutor explained padding and supplied padding.c. The learner then concluded that only the compiler prevents misalignment and that a qword could start at offset 1. The tutor confirmed this with __attribute__((packed)) and tied it back to the cast in *(uint16_t*)(buf+5). (Imported from session "Data alignment & linebench"; code in /home/archusr/dev/experiments/sessions/2026-12-06-data-alignment-linebench.)
+The branch covered struct padding and packed structs, using struct {uint8_t c; uint64_t x;}. The learner saw that padding is needed to put a uint64_t at offset 8, then concluded that the compiler is what normally keeps members aligned and that a packed struct could put a qword at offset 1. The tutor confirmed this with __attribute__((packed)) and linked it to the unaligned cast *(uint16_t*)(buf+5). Imported from session "Data alignment & linebench". The learner's latest message asked for a progress check on linebench, and the tutor's reply listed what remains: the memcpy-vs-cast question, the benchmark mechanics, and a run with predictions.
 
-**Where we left off:** Predict, then run ./build/padding for both structs (offsetof c, offsetof x, sizeof, alignof). Then: who chose buf+5, and what does the cast falsely promise?
+**Where we left off:** Predict offsetof(x) and sizeof for the normal and packed structs, then run ./build/padding in sessions/2026-12-06-data-alignment-linebench (also offsetof c, alignof); then answer who chose buf+5 and what the cast falsely promises.
 
 ## What I can explain
 
@@ -23,6 +23,8 @@ The learner asked about data already in a line, and the tutor introduced struct 
 
 - What are offsetof c, offsetof x, sizeof and alignof for the normal and packed structs?
 - Who chose buf+5, and what does the cast promise the compiler?
+- Why does chase() make each load depend on the previous one via v & zero, and why is zero volatile?
+- Why does linebench keep the best of 7 trials, and why does size include one extra line?
 
 ## Connections
 
