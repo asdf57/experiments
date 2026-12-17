@@ -297,7 +297,22 @@
   .minigraph { position: relative; border: 1px solid var(--line); border-radius: 8px; margin-bottom: 12px; height: 170px; }
   .minigraph canvas { width: 100%; height: 100%; display: block; touch-action: none; }
   .minigraph button { position: absolute; top: 5px; right: 5px; font-size: 11px; padding: 0 8px; line-height: 1.6; }
-  @media (max-width: 640px) { .glegend { display: none; } #gcard { top: auto; bottom: 12px; max-height: 50%; } }
+  #gcard .gx { float: right; border: 0; background: none; font-size: 18px; line-height: 1; padding: 0 2px; color: var(--muted); }
+  @media (max-width: 640px) {
+    #graphdlg { width: 100vw; height: 100dvh; margin: 0; border: 0; border-radius: 0; inset: 0; }
+    #graphdlg .gtop { gap: 8px; padding: 6px 8px; flex-wrap: nowrap; }
+    #graphdlg .gtop > b { display: none; }
+    #graphdlg .gtop input[type=search] { flex: 1; min-width: 0; width: auto; }
+    #graphdlg .gtop .sp { display: none; }
+    #graphdlg .gtop button { padding: 4px 9px; }
+    #graphdlg .gtop input[type=range] { width: 56px; }
+    #gdepthl { font-size: 0 !important; }   /* just the slider */
+    .glegend { display: none; }
+    #gcard { left: 0; right: 0; bottom: 0; top: auto; width: auto; max-height: 52%; border-radius: 14px 14px 0 0;
+             border-width: 1px 0 0; padding: 14px 16px calc(14px + env(safe-area-inset-bottom)); }
+    #gcard .acts { position: sticky; bottom: -14px; background: var(--panel); padding: 8px 0 2px; margin-bottom: -2px; }
+    #gcard .acts button { flex: 1; padding: 8px 6px; font-size: 13px; }
+  }
   @media (max-width: 960px) {
     #map { display: none; }
     #mapbtn { display: inline-block; }
@@ -422,13 +437,16 @@ function md(src) {
     blocks.push(codeBlock(lang.toLowerCase(), code.replace(/\n$/, '')));
     return `\u0000${blocks.length - 1}\u0000`;
   });
-  const inline = s => esc(s)
-    .replace(/`([^`]+)`/g, '<code>$1</code>')
-    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-    .replace(/(^|[^*\w])\*([^*\s][^*]*)\*/g, '$1<em>$2</em>')
+  const inline = s => {
+    const codes = [];   // code spans are set aside first: `char *p, *q` must not turn into italics
+    return esc(s).replace(/`([^`]+)`/g, (_, c) => `\u0001${codes.push(c) - 1}\u0001`)
+    .replace(/\*\*(\S(?:[^*]*?\S)?)\*\*/g, '<strong>$1</strong>')
+    .replace(/(^|[^*\w])\*(?![\s*])([^*]*?[^\s*])\*(?![\w*])/g, '$1<em>$2</em>')
     .replace(/\[([^\]]+)\]\((https:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
     .replace(/!\[\[([^\]|]+\.png)\]\]/g, (_, p) =>
-      `<img class="snap" alt="whiteboard snapshot" src="/api/sessions/${current}/ws/${p.split('/').map(encodeURIComponent).join('/')}">`);
+      `<img class="snap" alt="whiteboard snapshot" src="/api/sessions/${current}/ws/${p.split('/').map(encodeURIComponent).join('/')}">`)
+    .replace(/\u0001(\d+)\u0001/g, (_, i) => `<code>${codes[+i]}</code>`);
+  };
   const block = /^\u0000(\d+)\u0000$/;
   return src.split(/\n{2,}|(?=\u0000\d+\u0000)|(?<=\u0000\d+\u0000)/).map(chunk => {
     const t = chunk.trim();
@@ -1153,7 +1171,8 @@ function openGraph(selId = null) {
       const b = e.target.closest('[data-g]');
       if (!b) return;
       const i = b.dataset.g.indexOf(':'), act = b.dataset.g.slice(0, i), id = b.dataset.g.slice(i + 1);
-      if (act === 'sel') { const n = bigGraph.byId.get(id); bigGraph.sel = n; graphCard(n); bigGraph.draw(); }
+      if (act === 'close') { bigGraph.sel = null; graphCard(null); bigGraph.draw(); }
+      else if (act === 'sel') { const n = bigGraph.byId.get(id); bigGraph.sel = n; graphCard(n); bigGraph.draw(); }
       else graphGo(+id, act);
     };
     dlg.addEventListener('close', () => { saveGraphPos(); if (session) paint(session); });
@@ -1184,9 +1203,15 @@ function graphCard(n) {
   const card = $('#gcard');
   if (!n) { card.hidden = true; return; }
   card.hidden = false;
+  const g = bigGraph, cv = $('#gcv');
+  if (g && innerWidth <= 640 && cv.clientHeight) {   // bottom sheet covers the lower half: centre the node above it
+    g.autofit = false;
+    g.tx = cv.clientWidth / 2 - n.x * g.k; g.ty = cv.clientHeight * 0.25 - n.y * g.k;
+    g.draw();
+  }
   if (n.kind === 'skill') {
     const b = branchById(n.k.branch_id);
-    card.innerHTML = `<div class="meta">concept</div><h4>${esc(n.k.name)}</h4>
+    card.innerHTML = `<button class="gx" data-g="close:" title="Close">×</button><div class="meta">concept</div><h4>${esc(n.k.name)}</h4>
       <div class="lvl">${[1,2,3,4,5].map(i => `<i class="${n.k.level >= i ? 'on' : ''}"></i>`).join('')} <span>${n.k.level ?? '?'}/5</span></div>
       ${b ? `<div class="meta">learned in</div><button class="lnk" data-g="sel:b${b.id}">⑂ ${esc(b.title)}</button>` : ''}`;
     return;
@@ -1201,7 +1226,7 @@ function graphCard(n) {
   const parent = branchById(b.parent_id), kids = s.branches.filter(x => x.parent_id === b.id);
   const sk = s.skills.filter(k => k.branch_id === b.id);
   const list = (t, xs) => xs?.length ? `<div class="meta">${t}</div><ul>${xs.slice(0, 4).map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '';
-  card.innerHTML = `<div class="meta">branch #${b.id} · ${b.status} · ${n.n} turn${n.n === 1 ? '' : 's'}${b.due ? ` · review ${b.due <= s.now ? '<b class="w">due</b>' : relTime(b.due, s.now)}` : ''}</div>
+  card.innerHTML = `<button class="gx" data-g="close:" title="Close">×</button><div class="meta">branch #${b.id} · ${b.status} · ${n.n} turn${n.n === 1 ? '' : 's'}${b.due ? ` · review ${b.due <= s.now ? '<b class="w">due</b>' : relTime(b.due, s.now)}` : ''}</div>
     <h4>${esc(b.title)}</h4>
     ${b.left_off ? `<p>${esc(b.left_off)}</p>` : ''}
     ${list('insights', notes.insights)}${list('open questions', notes.open_questions)}
