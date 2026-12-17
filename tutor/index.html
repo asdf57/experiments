@@ -237,7 +237,7 @@
   #hintbar button { font-size: 11px; padding: 0 7px; line-height: 1.6; }
   .item.stream .t { color: var(--accent); }
   #side .group { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); padding: 12px 16px 4px; }
-  #mapbtn { display: none; }
+  #mapbtn, #sidebtn, #head .sm { display: none; }
   /* review: a focused dialog, one recall question at a time */
   .revbox { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-bottom: 14px; font-size: 13px; }
   .revbox .row { display: flex; align-items: center; gap: 8px; }
@@ -320,9 +320,22 @@
                 box-shadow: -4px 0 18px rgb(0 0 0 / .25); }
   }
   @media (max-width: 640px) {
-    body { flex-direction: column; }
-    #side { width: 100%; max-height: 34vh; border-right: 0; border-bottom: 1px solid var(--line); }
-    #chat, #compose, #head { padding-left: 16px; padding-right: 16px; }
+    /* phones: sessions become a drawer behind ☰, the header is one title row plus one row of buttons */
+    #side { position: fixed; left: 0; top: 0; bottom: 0; z-index: 60; width: min(300px, 84vw); transform: translateX(-102%);
+            transition: transform .18s ease-out; box-shadow: 4px 0 18px rgb(0 0 0 / .3); }
+    body.side-open #side { transform: none; }
+    #main { width: 100%; }
+    #sidebtn { display: inline-block !important; padding: 2px 10px; font-size: 16px; }
+    #head { flex-wrap: wrap; gap: 6px; padding-top: 8px; padding-bottom: 8px; }
+    #head .ttl { flex: 1 1 60%; }
+    #head .sub { display: none; }
+    #head > button:not(#sidebtn) { padding: 3px 10px; font-size: 13px; }
+    #head .lg { display: none; } #head .sm { display: inline !important; }
+    #boardfab { display: none !important; }
+    #compose .hint { display: none; }
+    #compose .inner { gap: 6px; }
+    #compose .inner button { padding: 6px 9px; font-size: 13px; }
+    #chat, #compose, #head { padding-left: 12px; padding-right: 12px; }
     .msg.user .bubble { margin-left: 0; }
   }
 </style>
@@ -706,7 +719,8 @@ function openChipMenu(chip) {
   };
 }
 document.addEventListener('pointerdown', e => { if (!e.target.closest('#chipmenu, .chip')) closeChipMenu(); });
-document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeChipMenu(); $('#map')?.classList.remove('show'); } });
+document.addEventListener('click', e => { if (document.body.classList.contains('side-open') && (!e.target.closest('#side') || e.target.closest('.item'))) document.body.classList.remove('side-open'); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { document.body.classList.remove('side-open'); closeChipMenu(); $('#map')?.classList.remove('show'); } });
 document.addEventListener('keydown', e => {
   if (e.key !== 'g' || e.ctrlKey || e.metaKey || e.altKey || e.target.isContentEditable || /^(TEXTAREA|INPUT|SELECT)$/.test(e.target.tagName)) return;
   if (document.querySelector('dialog[open]') || ($('#board') && !$('#board').hidden)) return;
@@ -771,13 +785,13 @@ async function open(id) {
   clearInterval(pollTimer);
   const s = await api('/api/sessions/' + id);
   $('#main').innerHTML = `
-    <div id="head"><div class="ttl"><h2>${esc(s.title)}</h2>
+    <div id="head"><button id="sidebtn" title="Sessions">☰</button><div class="ttl"><h2>${esc(s.title)}</h2>
       <div class="sub mono" id="sub"></div></div>
       <button id="boardbtn" title="Scratch-pad whiteboard, saved in the session workspace">Whiteboard</button>
       ${s.kind === 'stream' ? '<button id="graphbtn" title="Graph of all branches and concepts (G)">Graph</button>' : ''}
       ${s.kind === 'stream' ? '<button id="revbtn" title="Focused review: one recall question at a time">Review</button>' : ''}
       <button id="mapbtn" title="Branches and skills">${s.kind === 'stream' ? 'Branches' : 'Skills'}</button>
-      <button id="export" title="${s.kind === 'stream' ? 'Write or update topic notes in ~/dev/experiments/vault from the branch notes' : 'Write a session note and topic notes into ~/dev/experiments/vault'}">${s.kind === 'stream' ? 'Update topic notes' : 'Export to vault'}</button></div>
+      <button id="export" title="${s.kind === 'stream' ? 'Write or update topic notes in ~/dev/experiments/vault from the branch notes' : 'Write a session note and topic notes into ~/dev/experiments/vault'}"><span class="lg">${s.kind === 'stream' ? 'Update topic notes' : 'Export to vault'}</span><span class="sm">Notes</span></button></div>
     <button id="boardfab" class="primary" title="Open the whiteboard">
       <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.5 2.5l3 3L6 13H3v-3z"/></svg>Whiteboard</button>
     <div id="dockhint">Drop to dock the whiteboard here</div>
@@ -816,7 +830,7 @@ async function open(id) {
       </section>
       <aside id="map"></aside></div>
     <form id="compose"><div id="hintbar"></div><div class="inner">
-      <textarea id="input" rows="1" placeholder="Answer…  (!cmd runs a shell command)"></textarea>
+      <textarea id="input" rows="1" placeholder="${innerWidth <= 640 ? 'Ask or answer…' : 'Answer…  (!cmd runs a shell command)'}"></textarea>
       <button type="button" id="newcell" title="Add a scratch code cell to the chat (runs in the session directory)">+ Code</button>
       ${s.kind === 'stream' ? '<button type="button" id="newbranch" title="Start a new branch with your next message (the tutor normally decides)">⑂ New</button>' : ''}
       <button class="primary" id="send">Send</button></div>
@@ -850,6 +864,7 @@ async function open(id) {
     $('#map').classList.remove('show');   // the narrow-screen overlay closes once you pick
   };
   $('#mapbtn').onclick = () => $('#map').classList.toggle('show');
+  $('#sidebtn').onclick = e => { e.stopPropagation(); document.body.classList.toggle('side-open'); };
   if ($('#graphbtn')) $('#graphbtn').onclick = () => openGraph();
   if ($('#revbtn')) $('#revbtn').onclick = () => openReview(!session.branches.some(b => b.due && b.due <= session.now));
   $('#hintbar').onclick = e => { if (e.target.closest('[data-hint]')) setHint(null); };

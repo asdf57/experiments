@@ -45,7 +45,11 @@ we left off", insights, open questions and corrected misconceptions, mirrored to
 the right panel is the branch tree (**Continue**, ✓ resolve) and the skills of the selected branch;
 **⑂ New** forces a new branch. **Review** (Anki-style): branches you've shown understanding in are
 scheduled; the Review dialog asks one recall question at a time, outside the stream, checks your
-answer and suggests a grade you confirm (again / hard / good / easy, keys 1-4). `server.py import-session <id>` copies an old session into the
+answer and suggests a grade you confirm (again / hard / good / easy, keys 1-4). **Graph** (G, or the
+local graph at the top of the panel) is an Obsidian-style map: branches sized by turns and coloured
+by the tree they grew from, the concepts learned in each, split / prerequisite / relates / contrasts
+links, due and current rings; drag, zoom, search, Local mode with a depth, and a detail card per node
+(Show in stream, Continue, Resolve). On phones the session list is behind ☰. `server.py import-session <id>` copies an old session into the
 stream, split into branches by one Claude call (done for "Data alignment & linebench"). Old
 sessions still work as before under "Earlier sessions".
 

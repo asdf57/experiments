@@ -2,7 +2,7 @@
 title: "Stream"
 tags: [transcript]
 created: 2026-12-16 23:12:15
-state: null
+state: {"branch": 6}
 ---
 
 # Stream
@@ -810,3 +810,112 @@ Then: in `*(uint16_t*)(buf + 5)`, who chose the address `buf + 5`, you or the co
 > **You:** WITHOUT packing i would say sizeof is 8 and the offset would be 1... Im not quite sure what you're trying to insinuate though. With packing: sizeof would be uint64_t (8) and offset would be 8. If you did that, the risk is undefined behavior at the c level. c might compile to simd instructions, which even on x86 may cause a crash.
 >
 > The numbers are swapped. Unpacked, x is at offset 8 and sizeof is 16. The compiler puts 7 bytes of padding after c so x lands on a multiple of its alignment (8), and it rounds the total size up to a multiple of 8. Packed removes the padding, so x is at offset 1 and sizeof is 9. Your 8 and 1 for the unpacked case actually describe nothing real, since a uint8_t plus a uint64_t can't fit in 8 bytes. You're right that the risk is undefined behavior. The main consequences of a misaligned access like *(uint16_t*)(buf+5) are a slowdown, a trap on strict-alignment CPUs, or a miscompile (the compiler may assume alignment and emit aligned SIMD loads, which can crash even on x86). To avoid it, use memcpy into a local variable.
+
+**You** · 2026-12-17 03:01:29 · ⑂ Struct padding and packed structs
+
+progress on understanding linebench?
+
+> [!example]- Tutor ran Bash: `{"command": "cat ~/dev/mofs/experiments/alignment/linebench.c 2>/dev/null | head -80; ls /home/archusr/dev/experiments/sessions/2026-12-06-data-alignm`
+> ```
+> #define _GNU_SOURCE
+> #include <stdint.h>
+> #include <stdio.h>
+> #include <stdlib.h>
+> #include <string.h>
+> #include <time.h>
+> #include <unistd.h>
+> 
+> #define NLINES 256      /* power of two; NLINES * l1d_line_sz must fit in L1d */
+> #define ITERS  20000000L
+> #define TRIALS 7
+> 
+> // Return current time in seconds as a double.  */
+> static double now(void){
+>     struct timespec t;
+>     clock_gettime(CLOCK_MONOTONIC, &t);
+>     return t.tv_sec + t.tv_nsec * 1e-9;
+> }
+> 
+> __attribute__((noinline))
+> static uint64_t chase(const uint8_t *buf, size_t l1d_line_sz, size_t off, long iters, uint64_t zero){
+>     uint64_t v = 0;
+>     size_t k = 0;
+>     for (long i = 0; i < iters; i++) {
+>         const uint8_t *p = buf + k * l1d_line_sz + off + (v & zero);  /* depends on previous load */
+>         memcpy(&v, p, sizeof v);                               /* one 8-byte load */
+>         k = (k + 1) & (NLINES - 1);
+>     }
+>     return v;
+> }
+> 
+> int main(void){
+>     long l1d_line_sz = sysconf(_SC_LEVEL1_DCACHE_LINESIZE);
+>     if (l1d_line_sz == -1) {
+>         perror("sysconf: _SC_LEVEL1_DCACHE_LINESIZE");
+>         return 1;
+>     }
+> 
+>     printf("L1d line size: %zu bytes\n", l1d_line_sz);
+> 
+>     size_t size = NLINES * l1d_line_sz + l1d_line_sz;
+>     uint8_t *buf = aligned_alloc(4096, (size + 4095) & ~(size_t)4095);
+>     memset(buf, 0, size);               /* all zeros so v is always 0 */
+> 
+>     volatile uint64_t zero = 0, sink = 0;   /* compiler can't know zero == 0 */
+>     sink += chase(buf, l1d_line_sz, 0, ITERS / 4, zero);   /* warm up */
+> 
+>     size_t offs[64], n = 0;
+>     size_t early[] = {0, 1, 4, 8, 16, 32};
+>     for (size_t i = 0; i < sizeof early / sizeof *early; i++) offs[n++] = early[i];
+>     for (size_t o = l1d_line_sz - 12; o < l1d_line_sz; o++) offs[n++] = o;
+> 
+>     printf("%6s  %9s\n", "offset", "ns/load");
+>     for (size_t i = 0; i < n; i++) {
+>         double best = 1e9;
+>         for (int t = 0; t < TRIALS; t++) {
+>             double t0 = now();
+>             sink += chase(buf, l1d_line_sz, offs[i], ITERS, zero);
+>             double dt = now() - t0;
+>             if (dt < best) best = dt;
+>         }
+>         printf("%6zu  %9.3f%s\n", offs[i], best / ITERS * 1e9,
+>                offs[i] + 8 > l1d_line_sz ? "   <- crosses line" : "");
+>     }
+>     return 0;
+> }
+> 
+> /home/archusr/dev/experiments/sessions/2026-12-06-data-alignment-linebench/:
+> RUN.md
+> TRANSCRIPT.md
+> build
+> padding.c
+> splitread.c
+> whiteboard.json
+> whiteboard.png
+> 
+> /home/archusr/dev/experiments/sessions/2026-12-06-data-alignment-linebench/build:
+> cells
+> linebench
+> padding
+> splitread
+> ```
+
+**Tutor** · 2026-12-17 03:01:47 · ⑂ Struct padding and packed structs
+
+Here's where you are against the goal of understanding linebench.
+
+**What linebench does:** `chase()` does one 8-byte load per cache line, at the same offset `off` in each of 256 lines. Each load depends on the one before it (`v & zero`), so the time per load is pure load latency. `main` then times offsets 0–32 and the last 12 offsets of the line. Any offset where `off + 8 > 64` gets marked "crosses line".
+
+**What you already understand:**
+- **What "aligned" means: solid (3).** You apply the "address is a multiple of size" rule correctly.
+- **Why aligned values never cross a line: partly (2).** You got to "L must be a multiple of S", but only with several hints, and I haven't re-checked it yet. This is the idea behind the `"crosses line"` label: for an 8-byte load, offsets 57–63 cross a 64-byte line.
+- **What a split costs: understood in principle.** You know a split read still returns the right value and only costs time. You haven't measured that cost yet, and measuring it is the whole point of linebench.
+
+**Still to do:**
+1. **Why the code uses `memcpy(&v, p, 8)` instead of `*(uint64_t*)p`.** This is the open question from the padding branch, about who chose the address and what the cast promises. Once you answer it, that line of linebench makes sense.
+2. **How the benchmark works:** why the loads are made dependent with `v & zero`, why `zero` is `volatile`, why it keeps the best of 7 trials, and why `size` includes one extra line (left over from the start).
+3. **Running it:** you'll predict the ns/load for offsets 0, 56, 57 and 63, then compare with the real numbers.
+
+Overall, you're about halfway through the concepts behind *why* linebench exists and haven't started on *how* it measures. Item 1 is the bridge, so I suggest we pick up there.
+
+**Question:** Run `./build/padding` in the old workspace (`sessions/2026-12-06-data-alignment-linebench`). Before you run it, predict `offsetof(x)` and `sizeof` for the normal struct and for the packed one.
