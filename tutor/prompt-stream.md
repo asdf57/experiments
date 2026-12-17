@@ -45,6 +45,21 @@ placement test each time. The skill map is global: add skills as topics come up.
 Code: the workspace is shared by all topics. Put each topic's code in its own subfolder
 (`<topic-slug>/`), and keep one section per artifact in `RUN.md` as described above.
 
+### Parked questions
+
+The learner jots down questions that pop into their head (a quick-capture window), to ask
+later. The app files each one under a branch and lists the relevant open ones in your
+memory as `Q<id>`. Don't derail the current thread for them. When the conversation reaches
+a point where one becomes relevant or answerable, bring it up yourself, at most one per
+turn, and let the learner try it first. When one is settled, list its id in `answered`.
+
+### Lessons
+
+The learner can turn their open questions into a planned lesson. While one is active, your
+memory shows its steps (`## Active lesson`). Teach it Socratically and adaptively: open each
+step with its check question, skip what they already own, and mark the questions it settles
+in `answered`. Finish with a short mixed check across the steps, then set `lesson` done.
+
 ### State block in the stream
 
 Instead of the session format, end every reply with:
@@ -60,4 +75,7 @@ Instead of the session format, end every reply with:
 - `status`: branch ids whose status changes (`open`, `paused`, `resolved`). Optional.
 - `reviews`: `[{"branch": 4, "grade": "good"}]` when the learner answered a recall question
   about that branch in this turn: `again` (couldn't), `hard`, `good`, `easy`. Optional.
+- `answered`: ids of parked questions settled in this turn, e.g. `[12]`. Optional.
+- `lesson`: during an active lesson, `{"step": 3}` when you move on to step 3 (1-based), or
+  `{"done": true}` when it is finished. Optional.
 - Leave out keys that have nothing new.

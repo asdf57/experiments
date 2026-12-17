@@ -49,7 +49,9 @@ answer and suggests a grade you confirm (again / hard / good / easy, keys 1-4). 
 local graph at the top of the panel) is an Obsidian-style map: branches sized by turns and coloured
 by the tree they grew from, the concepts learned in each, split / prerequisite / relates / contrasts
 links, due and current rings; drag, zoom, search, Local mode with a depth, and a detail card per node
-(Show in stream, Continue, Resolve). On phones the session list is behind ☰. `server.py import-session <id>` copies an old session into the
+(Show in stream, Continue, Resolve). On phones the session list is behind ☰. Tutor turns run on **Sonnet** (`TUTOR_MODEL` changes it); the
+**Opus** button sends just the next message with Opus. Turns load no MCP servers
+(`--strict-mcp-config`): the tutor doesn't use your connectors. `server.py import-session <id>` copies an old session into the
 stream, split into branches by one Claude call (done for "Data alignment & linebench"). Old
 sessions still work as before under "Earlier sessions".
 

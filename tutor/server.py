@@ -16,6 +16,7 @@ import os
 import re
 import sqlite3
 import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -37,6 +38,10 @@ GIT_PUSH = os.environ.get("TUTOR_GIT_PUSH", "1") == "1"
 AUTOSAVE_SECS = int(os.environ.get("TUTOR_AUTOSAVE_SECS", "300"))  # commit notes edited outside the UI
 EXTRA_DIRS = os.environ.get("TUTOR_ADD_DIRS", str(Path.home() / "dev")).split(":")
 SKILL = Path.home() / ".claude/skills/socratic-tutor/SKILL.md"
+# Tutor turns run on Sonnet: several times cheaper than Opus and plenty for Socratic tutoring.
+# The learner can send a single message with Opus from the page. TUTOR_MODEL changes the default.
+MODEL = os.environ.get("TUTOR_MODEL", "sonnet")
+MODELS = {"sonnet", "opus", "haiku"}
 PROJECTS = Path.home() / ".claude/projects"
 
 STATE_RE = re.compile(r"<state>\s*(\{.*?\})\s*</state>", re.S)
@@ -122,6 +127,28 @@ def db():
             stability_before REAL, stability_after REAL,
             at TEXT DEFAULT CURRENT_TIMESTAMP
         );
+        CREATE TABLE IF NOT EXISTS lessons (       -- lessons planned from the learner's own questions
+            id INTEGER PRIMARY KEY,
+            session_id INTEGER NOT NULL REFERENCES sessions(id),
+            title TEXT NOT NULL,
+            plan TEXT NOT NULL,                    -- JSON: goal, minutes, steps [{title, goal, questions, check, activity}], left_out
+            status TEXT NOT NULL DEFAULT 'planned',  -- planned | active | done
+            step INTEGER NOT NULL DEFAULT 0,       -- index of the step in progress
+            created TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE TABLE IF NOT EXISTS questions (     -- questions jotted mid-study, filed for later
+            id INTEGER PRIMARY KEY,
+            session_id INTEGER NOT NULL REFERENCES sessions(id),
+            text TEXT NOT NULL,                    -- what the learner typed
+            title TEXT, question TEXT, context TEXT,   -- filed: short title, self-contained question, note for the tutor
+            branch_id INTEGER REFERENCES branches(id), -- the branch it belongs to (NULL: needs a new one)
+            new_branch TEXT, related TEXT, concepts TEXT,
+            status TEXT NOT NULL DEFAULT 'filing', -- filing | open | asked | answered | dismissed
+            msg_id INTEGER,                        -- the message that asked it
+            created TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated TEXT DEFAULT CURRENT_TIMESTAMP
+        );
     """)
     if "due" not in [r[1] for r in conn.execute("PRAGMA table_info(branches)")]:
         conn.execute("ALTER TABLE branches ADD COLUMN stability REAL")   # days until recall gets shaky
@@ -163,12 +190,16 @@ def split_state(text):
     return STATE_RE.sub("", text).strip(), state
 
 
-def stream_claude(sess, prompt, emit):
+def stream_claude(sess, prompt, emit, model=None):
     """One Claude Code turn, streamed. Calls emit(event) as it goes; returns (parts, cost).
     parts are ("text", str) or ("tool", {"id", "name", "input", "output"}) in order."""
     cmd = ["claude", "-p", prompt, "--output-format", "stream-json", "--verbose",
            "--include-partial-messages", "--permission-mode", PERMISSION_MODE,
-           "--append-system-prompt", system_prompt(sess)]
+           "--append-system-prompt", system_prompt(sess),
+           "--model", model or MODEL,
+           # no MCP servers: the tutor never uses the user's connectors (Gmail, Drive, ...), and
+           # their tool definitions would otherwise ride along in every turn's context
+           "--strict-mcp-config"]
     for d in EXTRA_DIRS + [str(ROOT)]:
         cmd += ["--add-dir", d]
     if sess["kind"] in ("stream", "export"):   # memory is rebuilt every turn (build_context): nothing to resume
@@ -226,7 +257,7 @@ def stream_claude(sess, prompt, emit):
     return parts, final.get("total_cost_usd")
 
 
-def turn(sid, role, prompt, shown, emit):
+def turn(sid, role, prompt, shown, emit, model=None):
     """Store the user's message, stream a Claude turn, store the reply. Caller holds `busy`."""
     conn = db()
     sess = conn.execute("SELECT * FROM sessions WHERE id=?", (sid,)).fetchone()
@@ -244,7 +275,7 @@ def turn(sid, role, prompt, shown, emit):
                       "Pick up exactly where it left off (same skill map, same pending question).\n\n"
                       f"<earlier-conversation>\n{hist}\n</earlier-conversation>\n\n{prompt}")
     try:
-        parts, cost = stream_claude(sess, prompt, emit)
+        parts, cost = stream_claude(sess, prompt, emit, model)
     except RuntimeError as e:
         if not sess["started"]:  # first call may have half-created the session; start fresh
             conn.execute("UPDATE sessions SET claude_sid=? WHERE id=?", (str(uuid.uuid4()), sid))
@@ -739,7 +770,7 @@ def review_feedback(question, key, answer):
         "feedback": {"type": "string"}, "grade": {"type": "string", "enum": list(GROWTH)}}}, REVIEWER, model="sonnet")
 
 
-def build_context(conn, sid, text, hint):
+def build_context(conn, sid, text, hint, asking=None):
     """The tutor's memory for one turn. Returns (context text, ids of branches loaded in full)."""
     branches = {b["id"]: b for b in conn.execute("SELECT * FROM branches WHERE session_id=? ORDER BY updated DESC", (sid,))}
     titles = {i: b["title"] for i, b in branches.items()}
@@ -796,6 +827,30 @@ def build_context(conn, sid, text, hint):
             for x in (n.get("misconceptions") or [])[:3]:
                 out.append(f"    - once believed: {x}")
         out.append("")
+    lesson = conn.execute("SELECT * FROM lessons WHERE session_id=? AND status='active' ORDER BY id DESC LIMIT 1",
+                          (sid,)).fetchone()
+    if lesson:
+        out += lesson_block(conn, lesson)
+    if asking:
+        out += [f"## The learner is now asking parked question #{asking['id']}",
+                f"They jotted it earlier: \"{asking['text']}\". Filing note: {asking['context'] or '-'}",
+                "Treat it as a fresh question: diagnose what they already think before you teach. List its id in "
+                "`answered` once it is settled (now or in a later turn).", ""]
+    near = {cur, *related, *linked} - {None}
+    parked = [r for r in conn.execute("SELECT * FROM questions WHERE session_id=? AND status IN ('open','asked') "
+                                      "ORDER BY id DESC", (sid,)) if not asking or r["id"] != asking["id"]]
+    parked.sort(key=lambda r: (r["branch_id"] not in near and not (set(json.loads(r["related"] or "[]")) & near),
+                               -len(q & words((r["question"] or r["text"]) + " " + (r["title"] or "")))))
+    if parked:
+        out += [f"## Questions the learner jotted down to ask later ({len(parked)} open; most relevant first)",
+                "Don't derail the current thread for these. When the conversation reaches a point where one becomes "
+                "relevant or answerable, bring it up yourself (\"You asked earlier: … Now that we've seen X, what do you "
+                "think?\"), at most one per turn. When one is settled, list its id in `answered`."]
+        for r in parked[:6]:
+            where = f"#{r['branch_id']}" if r["branch_id"] else f"new topic: {r['new_branch'] or '?'}"
+            out.append(f"- Q{r['id']} ({where}{', asked' if r['status'] == 'asked' else ''}): "
+                       f"{r['question'] or r['text']}" + (f" [note: {r['context']}]" if r["context"] else ""))
+        out.append("")
     sk = conn.execute("SELECT name, level, branch_id FROM skills ORDER BY updated DESC LIMIT 80").fetchall()
     if sk:
         out += ["## Skill map (name: level, branch)"] + [
@@ -848,6 +903,19 @@ def apply_state(conn, sid, st, cur, fallback="General"):
         kind = l.get("kind") if l.get("kind") in ("relates", "prereq", "contrasts", "example") else "relates"
         if a != to and exists(a) and exists(to):
             conn.execute("INSERT OR IGNORE INTO links(a, b, kind, note) VALUES (?,?,?,?)", (a, to, kind, l.get("note")))
+    ls = st.get("lesson")
+    if isinstance(ls, dict):
+        l = conn.execute("SELECT * FROM lessons WHERE session_id=? AND status='active' ORDER BY id DESC LIMIT 1", (sid,)).fetchone()
+        if l:
+            n = len(json.loads(l["plan"])["steps"])
+            step = as_int(ls.get("step"))
+            if step is not None:
+                conn.execute("UPDATE lessons SET step=?, updated=CURRENT_TIMESTAMP WHERE id=?", (max(0, min(n - 1, step - 1)), l["id"]))
+            if ls.get("done"):
+                conn.execute("UPDATE lessons SET status='done', step=?, updated=CURRENT_TIMESTAMP WHERE id=?", (n, l["id"]))
+    for qid in st.get("answered") or []:
+        conn.execute("UPDATE questions SET status='answered', updated=CURRENT_TIMESTAMP WHERE id=? AND session_id=?",
+                     (as_int(qid), sid))
     for r in st.get("reviews") or []:
         if exists(as_int(r.get("branch"))):
             review(conn, as_int(r.get("branch")), str(r.get("grade", "")).lower())
@@ -862,17 +930,26 @@ def apply_state(conn, sid, st, cur, fallback="General"):
     return bid
 
 
-def stream_turn(sid, text, hint, emit):
+def stream_turn(sid, text, hint, emit, model=None, qid=None, lesson=None):
     """A stream turn: rebuild memory, one fresh Claude call, file the turn under a branch."""
     conn = db()
     sess = conn.execute("SELECT * FROM sessions WHERE id=?", (sid,)).fetchone()
     uid = conn.execute("INSERT INTO messages(session_id, role, content) VALUES (?,?,?)",
                        (sid, "user", text)).lastrowid
+    asking = conn.execute("SELECT * FROM questions WHERE id=? AND session_id=?", (qid, sid)).fetchone() if qid else None
+    if asking:
+        conn.execute("UPDATE questions SET status='asked', msg_id=?, updated=CURRENT_TIMESTAMP WHERE id=?", (uid, qid))
+    if lesson and conn.execute("SELECT 1 FROM lessons WHERE id=? AND session_id=? AND status='planned'", (lesson, sid)).fetchone():
+        conn.execute("UPDATE lessons SET status='done' WHERE session_id=? AND status='active'", (sid,))
+        conn.execute("UPDATE lessons SET status='active', step=0, updated=CURRENT_TIMESTAMP WHERE id=?", (lesson,))
+        plan = json.loads(conn.execute("SELECT plan FROM lessons WHERE id=?", (lesson,)).fetchone()[0])
+        for q in {q for st in plan["steps"] for q in st["questions"]}:   # the lesson takes these questions on
+            conn.execute("UPDATE questions SET status='asked', updated=CURRENT_TIMESTAMP WHERE id=? AND status='open'", (q,))
     conn.commit()
-    ctx, loaded, cur = build_context(conn, sid, text, hint)
+    ctx, loaded, cur = build_context(conn, sid, text, hint, asking)
     prompt = ctx + "\n\n" + with_shell_context(conn, sid, text)
     try:
-        parts, cost = stream_claude(sess, prompt, emit)
+        parts, cost = stream_claude(sess, prompt, emit, model)
     except RuntimeError as e:
         conn.execute("INSERT INTO messages(session_id, role, content, branch_id) VALUES (?,?,?,?)",
                      (sid, "error", str(e), current_branch(conn, sid)))
@@ -888,7 +965,7 @@ def stream_turn(sid, text, hint, emit):
         st = json.loads(s) if s else st
         if t:
             rows.append(("assistant", t))
-    fallback = " ".join(text.split()[:8])
+    fallback = (asking and asking["new_branch"]) or " ".join(text.split()[:8])
     if hint == "new" and not (isinstance(st.get("branch"), dict) and st["branch"].get("new")):
         st["branch"] = {"new": fallback, "parent": cur}   # the learner asked for a new branch
     bid = apply_state(conn, sid, st, cur, fallback=fallback)
@@ -932,6 +1009,129 @@ def quick_json(prompt, schema, system, model="haiku", timeout=180):
     if d.get("is_error") or not isinstance(d.get("structured_output"), dict):
         raise RuntimeError(d.get("result") or p.stderr or "no structured output")
     return d["structured_output"]
+
+
+Q_SCHEMA = {"type": "object", "required": ["title", "question", "context", "branch", "new_branch", "related", "concepts"],
+            "properties": {"title": {"type": "string"}, "question": {"type": "string"}, "context": {"type": "string"},
+                           "branch": {"type": ["integer", "null"]}, "new_branch": {"type": "string"},
+                           "related": {"type": "array", "items": {"type": "integer"}},
+                           "concepts": {"type": "array", "items": {"type": "string"}}}}
+FILER = ("You file a learner's quick question for a Socratic tutoring app. The learner jotted it down mid-study to ask "
+         "later. Do NOT answer it and give no hints. title: 3-8 words. question: the question rewritten so it stands on "
+         "its own months from now: complete and precise, shorthand and pronouns expanded using the branches and recent "
+         "conversation; keep the learner's intent, voice and scope (don't broaden it or add sub-questions). context: 1-2 "
+         "sentences for the tutor: what the learner seems to be getting at, which earlier conclusion it builds on or "
+         "challenges, what to check they know first. branch: id of the ONE existing branch it belongs to, or null if none "
+         "fits well. new_branch: if branch is null, a short concrete title for a new branch, else empty. related: other "
+         "branch ids it touches, max 3. concepts: 1-3 skill names it involves, reusing existing names exactly when they fit.")
+
+
+LESSON_SCHEMA = {"type": "object", "required": ["title", "goal", "minutes", "steps", "left_out"], "properties": {
+    "title": {"type": "string"}, "goal": {"type": "string"}, "minutes": {"type": "integer"},
+    "steps": {"type": "array", "items": {"type": "object", "required": ["title", "goal", "questions", "check", "activity"],
+              "properties": {"title": {"type": "string"}, "goal": {"type": "string"},
+                             "questions": {"type": "array", "items": {"type": "integer"}},
+                             "check": {"type": "string"}, "activity": {"type": "string"}}}},
+    "left_out": {"type": "array", "items": {"type": "object", "required": ["id", "why"],
+                 "properties": {"id": {"type": "integer"}, "why": {"type": "string"}}}}}}
+PLANNER = ("You design a short Socratic lesson for one learner, built from questions they jotted down while studying. "
+           "Their questions are the syllabus: they show exactly where their curiosity and gaps are. Pick a coherent "
+           "set of questions (one sitting, 20-45 minutes; put the rest in left_out with a one-line reason, e.g. a "
+           "different topic or needs another lesson first). Order steps so prerequisites come first, and group questions "
+           "that share an underlying idea. Use the branch notes: skip what the learner already showed they understand, "
+           "and aim at misconceptions they had. Each step: title; goal (what they should be able to explain or do "
+           "after it); questions (ids it answers; a step may answer none if it builds a needed prerequisite); check "
+           "(the opening question that diagnoses what they already think, asked before any teaching); activity (a "
+           "hands-on exercise, ideally code they predict then run, or a whiteboard sketch). 2-6 steps. title: what the "
+           "lesson is about, 3-8 words. goal: one sentence. Write for the tutor, tersely. Never answer the questions.")
+
+
+def plan_lesson(conn, sid, ids=None):
+    qs = conn.execute("SELECT * FROM questions WHERE session_id=? AND status='open' ORDER BY id", (sid,)).fetchall()
+    if ids:
+        qs = [q for q in qs if q["id"] in ids]
+    if not qs:
+        raise RuntimeError("no open questions to plan from")
+    near = {q["branch_id"] for q in qs} | {i for q in qs for i in json.loads(q["related"] or "[]")}
+    blocks = [branch_block(b) for b in conn.execute("SELECT * FROM branches WHERE session_id=? ORDER BY updated DESC", (sid,))
+              if b["id"] in near]
+    skills = conn.execute("SELECT name, level FROM skills ORDER BY updated DESC LIMIT 60").fetchall()
+    prompt = ("## The learner's open questions\n" + "\n".join(
+                f"- Q{q['id']} [{'#' + str(q['branch_id']) if q['branch_id'] else 'new topic: ' + (q['new_branch'] or '?')}] "
+                f"{q['question'] or q['text']}" + (f" (note: {q['context']})" if q["context"] else "") for q in qs) +
+              "\n\n## Branches these questions touch\n" + ("\n".join(blocks) or "(none)") +
+              "\n\n## Skill levels (0-5)\n" + "\n".join(f"- {k['name']}: {'?' if k['level'] is None else k['level']}" for k in skills))
+    r = quick_json(prompt, LESSON_SCHEMA, PLANNER, model="sonnet", timeout=240)
+    valid = {q["id"] for q in qs}
+    for st in r["steps"]:
+        st["questions"] = [i for i in st["questions"] if i in valid]
+    r["left_out"] = [x for x in r["left_out"] if x["id"] in valid]
+    conn.execute("DELETE FROM lessons WHERE session_id=? AND status='planned'", (sid,))   # one draft at a time
+    lid = conn.execute("INSERT INTO lessons(session_id, title, plan) VALUES (?,?,?)",
+                       (sid, r["title"][:120], json.dumps(r))).lastrowid
+    conn.commit()
+    return lesson_dict(conn.execute("SELECT * FROM lessons WHERE id=?", (lid,)).fetchone())
+
+
+def lesson_dict(l):
+    return l and dict(l) | {"plan": json.loads(l["plan"])}
+
+
+def lesson_block(conn, l):
+    """The active lesson, for the tutor's memory."""
+    p = json.loads(l["plan"])
+    qt = {q["id"]: q for q in conn.execute("SELECT * FROM questions WHERE session_id=?", (l["session_id"],))}
+    out = [f"## Active lesson #{l['id']}: {l['title']} (you are on step {l['step'] + 1} of {len(p['steps'])})",
+           f"Goal: {p['goal']}",
+           "Teach it as planned, Socratically: start each step with its check question and adapt to the answer (skip "
+           "a step the learner already owns, slow down where they struggle). The learner may still ask anything; "
+           "follow them, then steer back. Report progress with `lesson` in the state block."]
+    for i, st in enumerate(p["steps"]):
+        mark = "done" if i < l["step"] else "NOW" if i == l["step"] else "next"
+        out.append(f"{i + 1}. [{mark}] {st['title']}: {st['goal']}")
+        if i >= l["step"]:
+            for qid in st["questions"]:
+                if qid in qt:
+                    out.append(f"   - answers Q{qid}: {qt[qid]['question'] or qt[qid]['text']}")
+            out.append(f"   - check first: {st['check']}")
+            out.append(f"   - activity: {st['activity']}")
+    return out + [""]
+
+
+def file_question(qid):
+    """Background: enrich a jotted question and classify it into the branch tree."""
+    conn = db()
+    q = conn.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone()
+    sid = q["session_id"]
+    branches = conn.execute("SELECT * FROM branches WHERE session_id=? ORDER BY updated DESC LIMIT 80", (sid,)).fetchall()
+    titles = {b["id"]: b["title"] for b in branches}
+    lines = []
+    for b in branches:
+        n = branch_dict(b)["notes"]
+        lines.append(f"#{b['id']} {b['title']} [{b['status']}]" + (f" (split from #{b['parent_id']})" if b["parent_id"] else "")
+                     + (f": {b['left_off']}" if b["left_off"] else "")
+                     + "".join(f"\n    - {x}" for x in (n.get("insights") or [])[:3]))
+    skills = [r[0] for r in conn.execute("SELECT name FROM skills ORDER BY updated DESC LIMIT 60")]
+    recent = conn.execute("SELECT * FROM messages WHERE session_id=? AND role IN ('user','assistant') AND created <= ? "
+                          "ORDER BY id DESC LIMIT 4", (sid, q["created"])).fetchall()
+    prompt = ("## Branches\n" + ("\n".join(lines) or "(none yet)") +
+              "\n\n## Existing skills\n" + (", ".join(skills) or "(none)") +
+              "\n\n## What the learner was looking at when they jotted it (oldest first)\n" +
+              "\n".join(msg_line(m, titles) for m in reversed(recent)) +
+              f"\n\n## The jotted question\n{q['text']}")
+    try:
+        r = quick_json(prompt, Q_SCHEMA, FILER, model="sonnet")
+        bid = r["branch"] if r["branch"] in titles else None
+        conn.execute("UPDATE questions SET title=?, question=?, context=?, branch_id=?, new_branch=?, related=?, concepts=?, "
+                     "status='open', updated=CURRENT_TIMESTAMP WHERE id=? AND status='filing'",
+                     (r["title"][:100], r["question"], r["context"], bid, None if bid else (r["new_branch"] or r["title"])[:120],
+                      json.dumps([i for i in r["related"] if i in titles and i != bid][:3]), json.dumps(r["concepts"][:3]), qid))
+    except (RuntimeError, subprocess.TimeoutExpired, json.JSONDecodeError, KeyError, TypeError) as e:
+        print(f"filing question {qid} failed: {e}", file=sys.stderr)
+        conn.execute("UPDATE questions SET title=?, question=text, status='open' WHERE id=? AND status='filing'",
+                     (" ".join(q["text"].split()[:8]), qid))
+    conn.commit()
+    record(sid, f"filed question {qid}")
 
 
 NOTE_SCHEMA = {"type": "object", "required": ["summary", "left_off", "insights", "open_questions", "misconceptions"],
@@ -1204,6 +1404,9 @@ class Handler(BaseHTTPRequestHandler):
             sess = conn.execute("SELECT workspace FROM sessions WHERE id=?", (int(parts[2]),)).fetchone()
             f = Path(sess["workspace"] or "/nonexistent", "whiteboard.json") if sess else None
             return self.send(200, json.loads(f.read_text()) if f and f.exists() else {"shapes": []})
+        if len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "questions":
+            return self.send(200, [dict(q) for q in conn.execute(
+                "SELECT * FROM questions WHERE session_id=? AND status != 'dismissed' ORDER BY id DESC", (int(parts[2]),))])
         if len(parts) == 3 and parts[:2] == ["api", "sessions"]:
             sid = int(parts[2])
             sess = conn.execute("SELECT * FROM sessions WHERE id=?", (sid,)).fetchone()
@@ -1220,6 +1423,11 @@ class Handler(BaseHTTPRequestHandler):
                     "SELECT l.* FROM links l JOIN branches b ON b.id=l.a WHERE b.session_id=?", (sid,))]
                 out["skills"] = [dict(k) for k in conn.execute("SELECT * FROM skills ORDER BY name")]
                 out["now"] = conn.execute("SELECT datetime('now')").fetchone()[0]
+                out["lesson"] = lesson_dict(conn.execute(
+                    "SELECT * FROM lessons WHERE session_id=? AND status IN ('active','planned') "
+                    "ORDER BY status='active' DESC, id DESC LIMIT 1", (sid,)).fetchone())
+                out["questions"] = [dict(q) for q in conn.execute(
+                    "SELECT * FROM questions WHERE session_id=? AND status != 'dismissed' ORDER BY id DESC", (sid,))]
                 r = conn.execute("SELECT COUNT(*), SUM(grade != 'again'), SUM(was_due), SUM(was_due AND grade != 'again') "
                                  "FROM reviews r JOIN branches b ON b.id=r.branch_id "
                                  "WHERE b.session_id=? AND r.at > datetime('now', '-30 days')", (sid,)).fetchone()
@@ -1276,12 +1484,14 @@ class Handler(BaseHTTPRequestHandler):
                 text = (body.get("text") or "").strip()
                 if not text:
                     return self.send(400, {"error": "empty message"})
+                model = body.get("model") if body.get("model") in MODELS else None
                 if sess["kind"] == "stream":
                     hint = body.get("branch")
                     hint = "new" if hint == "new" else as_int(hint)
-                    return self.stream(sid, lambda emit: stream_turn(sid, text, hint, emit))
+                    qid, lesson = as_int(body.get("question")), as_int(body.get("lesson"))
+                    return self.stream(sid, lambda emit: stream_turn(sid, text, hint, emit, model, qid, lesson))
                 prompt = with_shell_context(conn, sid, text)
-                return self.stream(sid, lambda emit: turn(sid, "assistant", prompt, text, emit))
+                return self.stream(sid, lambda emit: turn(sid, "assistant", prompt, text, emit, model))
             if parts[3] == "move" and sess["kind"] == "stream":
                 body = self.body()
                 try:
@@ -1292,6 +1502,37 @@ class Handler(BaseHTTPRequestHandler):
                 record(sid, f"moved a turn to branch #{bid}")
                 threading.Thread(target=librarian, args=(bid,), daemon=True).start()
                 return self.send(200, {"branch": bid})
+            if parts[3] == "questions" and sess["kind"] == "stream":
+                body = self.body()
+                if body.get("op") in ("dismiss", "reopen", "answered"):
+                    st = {"dismiss": "dismissed", "reopen": "open", "answered": "answered"}[body["op"]]
+                    conn.execute("UPDATE questions SET status=?, updated=CURRENT_TIMESTAMP WHERE id=? AND session_id=?",
+                                 (st, as_int(body.get("id")), sid))
+                    conn.commit()
+                    return self.send(200, {"ok": True})
+                text = (body.get("text") or "").strip()
+                if not text:
+                    return self.send(400, {"error": "empty question"})
+                qid = conn.execute("INSERT INTO questions(session_id, text) VALUES (?,?)", (sid, text[:4000])).lastrowid
+                conn.commit()
+                threading.Thread(target=file_question, args=(qid,), daemon=True).start()
+                return self.send(200, {"id": qid})
+            if parts[3] == "lesson" and sess["kind"] == "stream":
+                body = self.body()
+                if body.get("op") == "plan":
+                    try:
+                        ids = [as_int(i) for i in body.get("ids") or []]
+                        l = plan_lesson(conn, sid, [i for i in ids if i] or None)
+                    except (RuntimeError, subprocess.TimeoutExpired, json.JSONDecodeError, KeyError, TypeError) as e:
+                        return self.send(500, {"error": f"planning failed: {e}"})
+                    record(sid, f"planned lesson {l['id']}")
+                    return self.send(200, l)
+                if body.get("op") in ("end", "discard"):
+                    conn.execute("UPDATE lessons SET status='done', updated=CURRENT_TIMESTAMP WHERE id=? AND session_id=?",
+                                 (as_int(body.get("id")), sid))
+                    conn.commit()
+                    return self.send(200, {"ok": True})
+                return self.send(400, {"error": "unknown lesson op"})
             if parts[3] == "review" and sess["kind"] == "stream":
                 body = self.body()
                 try:

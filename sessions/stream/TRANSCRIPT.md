@@ -2,7 +2,7 @@
 title: "Stream"
 tags: [transcript]
 created: 2026-12-16 23:12:15
-state: {"branch": 6}
+state: {"branch": 1, "skills": [{"name": "linebench mechanics", "level": 1}]}
 ---
 
 # Stream
@@ -919,3 +919,59 @@ Here's where you are against the goal of understanding linebench.
 Overall, you're about halfway through the concepts behind *why* linebench exists and haven't started on *how* it measures. Item 1 is the bridge, so I suggest we pick up there.
 
 **Question:** Run `./build/padding` in the old workspace (`sessions/2026-12-06-data-alignment-linebench`). Before you run it, predict `offsetof(x)` and `sizeof` for the normal struct and for the packed one.
+
+**You** · 2026-12-17 03:10:26 · ⑂ What linebench is for
+
+what is L1D referring to in linebench?
+
+> [!example]- Tutor ran Bash: `{"command": "cd /home/archusr/dev/experiments/sessions/2026-12-06-data-alignment-linebench && grep -n -i \"l1d\" *.c | head -30"}`
+> ```
+> (Bash completed with no output)
+> ```
+
+> [!example]- Tutor ran Bash: `{"command": "ls; grep -rn -i \"l1d\" . --include=* 2>/dev/null | grep -v '^./build' | head -20"}`
+> ```
+> RUN.md
+> TRANSCRIPT.md
+> build
+> padding.c
+> splitread.c
+> whiteboard.json
+> whiteboard.png
+> TRANSCRIPT.md:15:    size_t size = NLINES * l1d_line_sz + l1d_line_sz;
+> TRANSCRIPT.md:26:1. **Buffer sizing**: why `NLINES * l1d_line_sz + l1d_line_sz`
+> TRANSCRIPT.md:32:7. **Offsets and line crossing**: the offset list and the `offs[i] + 8 > l1d_line_sz` test
+> TRANSCRIPT.md:37:**Question 1:** Suppose the line size is 64 bytes. `chase` reads 8 bytes starting at `buf + k*64 + off`, where `k` goes up to 255 and `off` can be as large as 63. What's the highest byte address (relative to `buf`) that a load can touch? Given that, why does the code add one extra `l1d_line_sz` to `size`?
+> TRANSCRIPT.md:132:> #define NLINES 256      /* power of two; NLINES * l1d_line_sz must fit in L1d */
+> TRANSCRIPT.md:144:> static uint64_t chase(const uint8_t *buf, size_t l1d_line_sz, size_t off, long iters, uint64_t zero){
+> TRANSCRIPT.md:148:>         const uint8_t *p = buf + k * l1d_line_sz + off + (v & zero);  /* depends on previous load */
+> TRANSCRIPT.md:156:>     long l1d_line_sz = sysconf(_SC_LEVEL1_DCACHE_LINESIZE);
+> TRANSCRIPT.md:157:>     if (l1d_line_sz == -1) {
+> TRANSCRIPT.md:162:>     printf("L1d line size: %zu bytes\n", l1d_line_sz);
+> TRANSCRIPT.md:165:> 9:#define NLINES 256      /* power of two; NLINES * l1d_line_sz must fit in L1d */
+> TRANSCRIPT.md:169:> 41:    size_t size = NLINES * l1d_line_sz + l1d_line_sz;
+> TRANSCRIPT.md:181:>     size_t size = NLINES * l1d_line_sz + l1d_line_sz;
+> TRANSCRIPT.md:186:>     sink += chase(buf, l1d_line_sz, 0, ITERS / 4, zero);   /* warm up */
+> TRANSCRIPT.md:191:>     for (size_t o = l1d_line_sz - 12; o < l1d_line_sz; o++) offs[n++] = o;
+> TRANSCRIPT.md:198:>             sink += chase(buf, l1d_line_sz, offs[i], ITERS, zero);
+> TRANSCRIPT.md:203:>                offs[i] + 8 > l1d_line_sz ? "   <- crosses line" : "");
+> TRANSCRIPT.md:910:2. **Go back to the very first thing you asked about.** The linebench buffer setup (`NLINES * l1d_line_sz + l1d_line_sz`, `aligned_alloc(4096, …)`, and so on), now that we have the alignment background.
+> ```
+
+**Tutor** · 2026-12-17 03:10:35 · ⑂ What linebench is for
+
+`L1D` is the **level-1 data cache**, the smallest and fastest cache on the CPU core. It holds data, as opposed to the L1I cache, which holds instructions. The code writes it as `l1d_line_sz`, and the cache's own documentation spells it "L1d".
+
+In linebench, `l1d_line_sz` is the size of one cache line in that cache. It comes from this call:
+
+```c
+sysconf(_SC_LEVEL1_DCACHE_LINESIZE)
+```
+
+On your machine that's 64 bytes, and the program prints it as `L1d line size: 64 bytes`.
+
+It shows up in two other places:
+- **`NLINES * l1d_line_sz`** gives the buffer size. The comment says it "must fit in L1d". The benchmark touches 256 lines, so the whole buffer has to sit inside the L1D cache. If it didn't, the loads would miss the cache and the timings would measure memory, not line splits.
+- **`offs[i] + 8 > l1d_line_sz`** is the "crosses line" test. An 8-byte load starting at that offset runs past the end of the line.
+
+**Question:** The benchmark wants the whole buffer to stay inside L1D. If the buffer were much bigger than L1D, which cost would end up in the timings, and why would that hide the split penalty you're trying to measure?

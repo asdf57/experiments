@@ -266,6 +266,35 @@
   details.card.review .g-again { color: var(--err); } details.card.review .g-hard { color: var(--warn); }
   details.card.review .rb { padding: 8px 10px; border-top: 1px solid var(--line); font-size: 13px; }
   details.card.review .rb p { margin: 0 0 6px; }
+  /* quick questions */
+  #jot { position: fixed; right: 18px; bottom: 84px; z-index: 50; width: min(400px, calc(100vw - 24px)); background: var(--bg);
+         border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 10px 32px rgb(0 0 0 / .28); padding: 12px 14px; }
+  #jot .jhead { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; }
+  #jot .jhead span { font-size: 11px; color: var(--muted); flex: 1; }
+  #jot .jhead button { border: 0; background: none; font-size: 18px; line-height: 1; padding: 0 2px; color: var(--muted); }
+  #jot textarea { width: 100%; resize: vertical; font-size: 15px; }
+  #jot .jfoot { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 11px; color: var(--muted); }
+  #jot .jfoot span { flex: 1; }
+  #jot .jfoot button { padding: 3px 14px; }
+  #jotlist:not(:empty) { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 6px; }
+  #jotlist .jq { display: flex; flex-direction: column; gap: 2px; padding: 4px 0; font-size: 12px; }
+  #jotlist .qt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .qb, #jotlist .qb { font-size: 11px; color: var(--muted); }
+  .qnew { font-size: 11px; color: var(--muted); font-style: italic; }
+  #map h3.qh { display: flex; align-items: center; margin-top: 4px; }
+  #map h3.qh button { margin-left: auto; font-size: 11px; padding: 0 8px; line-height: 1.6; text-transform: none; letter-spacing: 0; }
+  .qs { display: flex; flex-direction: column; gap: 2px; margin: 6px 0 14px; }
+  .q { padding: 5px 8px; border-radius: 6px; font-size: 13px; }
+  .q:hover { background: var(--panel); }
+  .q .row1 { display: flex; align-items: center; gap: 6px; }
+  .q .qt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .q.filing .qt { color: var(--muted); }
+  .q .acts { display: none; gap: 3px; flex: none; }
+  .q:hover .acts { display: inline-flex; }
+  @media (hover: none) { .q .acts { display: inline-flex; } }
+  .q .acts button { font-size: 11px; padding: 0 6px; line-height: 1.6; }
+  .q .qb .chip { font-size: 11px; }
+  @media (max-width: 640px) { #jot { left: 8px; right: 8px; width: auto; bottom: 8px; } }
   /* graph view (Obsidian-style) */
   #graphdlg { width: calc(100vw - 24px); height: calc(100vh - 24px); max-width: none; max-height: none; padding: 0; overflow: hidden; }
   #graphdlg .gv { display: flex; flex-direction: column; height: 100%; }
@@ -283,6 +312,7 @@
            box-shadow: 0 6px 24px rgb(0 0 0 / .2); }
   #gcard h4 { margin: 2px 0 6px; font-size: 16px; line-height: 1.3; }
   #gcard p { margin: 0 0 8px; }
+  #gcard p.mine { color: var(--muted); font-style: italic; }
   #gcard .meta { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; margin-top: 8px; }
   #gcard .meta b.w, .glegend .w { color: var(--warn); } .glegend .a { color: var(--accent); } .glegend .e { color: var(--err); }
   #gcard ul { margin: 4px 0; padding-left: 18px; }
@@ -353,10 +383,17 @@
     <code>~/dev/experiments/sessions/</code>.</div>
 </main>
 
+<div id="jot" hidden>
+  <div class="jhead"><b>Quick question</b><span>saved for later; the tutor brings it up when it fits</span><button id="jotx" title="Close (Esc)">×</button></div>
+  <textarea id="jottext" rows="3" placeholder="What just popped into your head?"></textarea>
+  <div class="jfoot"><span>Enter saves · Shift+Enter new line · Esc closes</span><button class="primary" id="jotsave">Save</button></div>
+  <div id="jotlist"></div>
+</div>
 <dialog id="graphdlg"><div class="gv">
   <div class="gtop"><b>Graph</b>
     <input type="search" id="gq" placeholder="Search  ( / )" autocomplete="off">
     <label title="Show the concepts (skills) learned in each branch"><input type="checkbox" id="gconcepts"> Concepts</label>
+    <label title="Show the questions you jotted down"><input type="checkbox" id="gquestions"> Questions</label>
     <label title="Only what is near the selected or current branch"><input type="checkbox" id="glocal"> Local</label>
     <label id="gdepthl" title="How many hops out">depth <input type="range" id="gdepth" min="1" max="4"></label>
     <span class="sp"></span>
@@ -364,7 +401,7 @@
     <button id="gclose" title="Close (Esc)">Close</button></div>
   <div class="gbody"><canvas id="gcv"></canvas><div id="gcard" hidden></div>
     <div class="glegend">● open · ◯ paused · faded = resolved · <span class="w">dashed ring = due</span> · <span class="a">ring = current</span><br>
-      — split from · → prerequisite · - - relates · ··· example · <span class="e">red = contrasts</span> · grey dots = concepts<br>
+      — split from · → prerequisite · - - relates · ··· example · <span class="e">red = contrasts</span> · grey dots = concepts · <span class="w">◆ your questions</span><br>
       drag to move · scroll to zoom · click for details · double-click to open in the stream</div></div>
 </div></dialog>
 <dialog id="revdlg"><div class="rv" id="rv"></div></dialog>
@@ -580,7 +617,7 @@ function renderBranches(s) {
     <div class="st">${next ? `next: ${esc(next.title)} ${relTime(next.due, s.now)}` : due.length ? '' : 'Branches join the schedule once you’ve shown you understand them.'}
     ${st.n ? `<br>last 30 days: recalled ${st.ok}/${st.n}` : ''}</div></div>`;
   const mg = s.branches.length ? `<div class="minigraph" title="Local graph: click to open the full graph (G)"><canvas id="mgcv"></canvas><button data-graph>Graph</button></div>` : '';
-  return mg + revbox + `<h3>Branches</h3>` + (roots.length ? `<div class="tree">${roots.map(row).join('')}</div>`
+  return mg + revbox + renderQuestions(s) + `<h3>Branches</h3>` + (roots.length ? `<div class="tree">${roots.map(row).join('')}</div>`
       : '<div class="legend">Ask anything. The tutor files each turn under a branch and starts new ones when you pivot.</div>') +
     `<h3 class="sk">Skills${focus != null && branchById(focus) ? ` · ${esc(branchById(focus).title)}` : ''}</h3>` +
     (sk.length ? sk.map(k => `<div class="skill"><div class="row"><span class="n">${esc(k.name)}</span><span>${k.level == null ? '?' : k.level}/5</span></div>
@@ -726,6 +763,11 @@ document.addEventListener('keydown', e => {
   if (document.querySelector('dialog[open]') || ($('#board') && !$('#board').hidden)) return;
   if (session?.kind === 'stream') { e.preventDefault(); openGraph(); }
 });
+document.addEventListener('keydown', e => {
+  if (e.key !== 'q' || e.ctrlKey || e.metaKey || e.altKey || e.target.isContentEditable || /^(TEXTAREA|INPUT|SELECT)$/.test(e.target.tagName)) return;
+  if (document.querySelector('dialog[open]') || ($('#board') && !$('#board').hidden)) return;
+  if (session?.kind === 'stream') { e.preventDefault(); openJot(); }
+});
 
 // ---------- sidebar: sessions + usage ----------
 function progress(state) {
@@ -788,6 +830,7 @@ async function open(id) {
     <div id="head"><button id="sidebtn" title="Sessions">☰</button><div class="ttl"><h2>${esc(s.title)}</h2>
       <div class="sub mono" id="sub"></div></div>
       <button id="boardbtn" title="Scratch-pad whiteboard, saved in the session workspace">Whiteboard</button>
+      ${s.kind === 'stream' ? '<button id="jotbtn" title="Jot down a question to ask later (Q)"><span class="lg">+ Question</span><span class="sm">+ ?</span><span class="n"></span></button>' : ''}
       ${s.kind === 'stream' ? '<button id="graphbtn" title="Graph of all branches and concepts (G)">Graph</button>' : ''}
       ${s.kind === 'stream' ? '<button id="revbtn" title="Focused review: one recall question at a time">Review</button>' : ''}
       <button id="mapbtn" title="Branches and skills">${s.kind === 'stream' ? 'Branches' : 'Skills'}</button>
@@ -833,6 +876,7 @@ async function open(id) {
       <textarea id="input" rows="1" placeholder="${innerWidth <= 640 ? 'Ask or answer…' : 'Answer…  (!cmd runs a shell command)'}"></textarea>
       <button type="button" id="newcell" title="Add a scratch code cell to the chat (runs in the session directory)">+ Code</button>
       ${s.kind === 'stream' ? '<button type="button" id="newbranch" title="Start a new branch with your next message (the tutor normally decides)">⑂ New</button>' : ''}
+      <button type="button" id="opusbtn" title="Send just the next message with Opus: stronger on hard questions, several times the cost of the default (Sonnet)">Opus</button>
       <button class="primary" id="send">Send</button></div>
       <div class="hint">Enter to send · Shift+Enter for a newline · start with ! to run a command · code blocks are editable: Ctrl+Enter runs them in place</div></form>`;
   paint(s);
@@ -852,6 +896,9 @@ async function open(id) {
     onCodeButton(e);
   };
   $('#map').onclick = e => {
+    if (e.target.closest('[data-jot]')) { $('#map').classList.remove('show'); return openJot(); }
+    const qa = e.target.closest('[data-qact]');
+    if (qa) { $('#map').classList.remove('show'); return qAction(+qa.closest('[data-q]').dataset.q, qa.dataset.qact); }
     if (e.target.closest('[data-graph]')) { $('#map').classList.remove('show'); return openGraph(); }
     if (e.target.closest('[data-review]')) {
       $('#map').classList.remove('show');
@@ -866,12 +913,14 @@ async function open(id) {
   $('#mapbtn').onclick = () => $('#map').classList.toggle('show');
   $('#sidebtn').onclick = e => { e.stopPropagation(); document.body.classList.toggle('side-open'); };
   if ($('#graphbtn')) $('#graphbtn').onclick = () => openGraph();
+  if ($('#jotbtn')) $('#jotbtn').onclick = () => openJot();
   if ($('#revbtn')) $('#revbtn').onclick = () => openReview(!session.branches.some(b => b.due && b.due <= session.now));
   $('#hintbar').onclick = e => { if (e.target.closest('[data-hint]')) setHint(null); };
   if ($('#newbranch')) $('#newbranch').onclick = () => setHint(branchHint === 'new' ? null : 'new');
   $('#chat').oninput = onCellInput;
   $('#chat').onkeydown = onCellKey;
   $('#newcell').onclick = newScratchCell;
+  $('#opusbtn').onclick = e => { e.currentTarget.classList.toggle('on'); $('#input').focus(); };
   initBoard(id);
   loadList();
 }
@@ -880,7 +929,7 @@ async function open(id) {
 // Nodes are branches (size = turns, colour = the tree they grew from) and, optionally, concepts
 // (skills, size = level). Edges: split-from, the tutor's typed links, concept-in-branch.
 // Layout is a small force simulation; positions persist per session so the map stays familiar.
-let graphOpts = {concepts: true, local: false, depth: 2, ...JSON.parse(localStorage.getItem('tutor-graph') || '{}')};
+let graphOpts = {concepts: true, questions: true, local: false, depth: 2, ...JSON.parse(localStorage.getItem('tutor-graph') || '{}')};
 const graphPos = new Map();   // node id -> {x, y}
 let graphPosSid = null, bigGraph = null;
 function loadGraphPos(sid) {
@@ -899,7 +948,7 @@ function graphColors() {
   return {bg: v('--bg'), text: v('--text'), muted: v('--muted'), line: v('--line'), accent: v('--accent'),
           warn: v('--warn'), err: v('--err'), panel: v('--panel'), dark: matchMedia('(prefers-color-scheme: dark)').matches};
 }
-function graphData(s, {concepts, local, depth, focus}) {
+function graphData(s, {concepts, questions, local, depth, focus}) {
   const byId = new Map(s.branches.map(b => [b.id, b]));
   const root = b => { const seen = new Set(); while (b.parent_id && byId.has(b.parent_id) && !seen.has(b.id)) { seen.add(b.id); b = byId.get(b.parent_id); } return b.id; };
   const count = new Map();
@@ -914,6 +963,13 @@ function graphData(s, {concepts, local, depth, focus}) {
   if (concepts) for (const k of s.skills) {
     nodes.push({id: 's' + k.name, kind: 'skill', k, label: k.name, r: 3.5 + (k.level || 0) * 0.9});
     if (byId.has(k.branch_id)) edges.push({a: 'b' + k.branch_id, b: 's' + k.name, kind: 'concept'});
+  }
+  if (questions) for (const q of openQs(s)) {
+    if (q.status === 'filing') continue;
+    const rel = JSON.parse(q.related || '[]').filter(i => byId.has(i));
+    nodes.push({id: 'q' + q.id, kind: 'question', q, label: q.title || q.text, r: 4.5});
+    for (const t of [q.branch_id, ...rel].filter(i => byId.has(i)).slice(0, 3))
+      edges.push({a: 'b' + t, b: 'q' + q.id, kind: 'question'});
   }
   if (local && focus != null && byId.has(focus)) {   // Obsidian's local graph: n hops from the focus
     const adj = new Map(nodes.map(n => [n.id, []]));
@@ -969,14 +1025,14 @@ class Graph {
       let dx = q.x - p.x, dy = q.y - p.y, d2 = dx * dx + dy * dy;
       if (d2 < 1) { dx = Math.random() - .5; dy = Math.random() - .5; d2 = 1; }
       if (d2 > 640000) continue;
-      const d = Math.sqrt(d2), f = (p.kind === 'skill' || q.kind === 'skill' ? 700 : 3200) * a / d2;
+      const d = Math.sqrt(d2), f = (p.kind !== 'branch' || q.kind !== 'branch' ? 700 : 3200) * a / d2;
       p.vx -= dx / d * f; p.vy -= dy / d * f; q.vx += dx / d * f; q.vy += dy / d * f;
     }
     for (const e of this.edges) {
       const p = this.byId.get(e.a), q = this.byId.get(e.b);
       if (!p || !q) continue;
       const dx = q.x - p.x, dy = q.y - p.y, d = Math.hypot(dx, dy) || 1;
-      const L = (e.kind === 'concept' ? 40 : e.kind === 'split' ? 100 : 130) + p.r + q.r;
+      const L = (e.kind === 'concept' || e.kind === 'question' ? 40 : e.kind === 'split' ? 100 : 130) + p.r + q.r;
       const f = (d - L) * 0.04 * a, fx = dx / d * f, fy = dy / d * f;
       p.vx += fx; p.vy += fy; q.vx -= fx; q.vy -= fy;
     }
@@ -1109,7 +1165,7 @@ class Graph {
       c.globalAlpha = dim ? 0.1 : lit ? 0.95 : e.kind === 'concept' ? 0.35 : 0.6;
       c.strokeStyle = lit ? col.accent : e.kind === 'contrasts' ? col.err : col.muted;
       c.lineWidth = (e.kind === 'split' ? 1.6 : e.kind === 'concept' ? 0.8 : 1.2) * (lit ? 1.4 : 1) * px;
-      c.setLineDash(e.kind === 'relates' ? [5 * px, 4 * px] : e.kind === 'example' || e.kind === 'concept' ? [1.5 * px, 3 * px] : []);
+      c.setLineDash(e.kind === 'relates' ? [5 * px, 4 * px] : e.kind === 'example' || e.kind === 'concept' || e.kind === 'question' ? [1.5 * px, 3 * px] : []);
       c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1, y1); c.stroke();
       if (e.kind === 'prereq') {   // arrow: a is needed for b
         const s = 7 * px;
@@ -1123,6 +1179,13 @@ class Graph {
       const dim = (near && !near.has(n.id)) || (q && !match(n));
       const base = dim ? 0.15 : 1;
       c.globalAlpha = base * (n.kind === 'branch' && n.b.status === 'resolved' ? 0.55 : 1);
+      if (n.kind === 'question') {   // questions: small diamonds
+        const r = n.r * 1.3;
+        c.beginPath(); c.moveTo(n.x, n.y - r); c.lineTo(n.x + r, n.y); c.lineTo(n.x, n.y + r); c.lineTo(n.x - r, n.y); c.closePath();
+        c.fillStyle = col.warn; c.fill();
+        if (n === this.sel) { c.lineWidth = 1.4 * px; c.strokeStyle = col.text; c.stroke(); }
+        continue;
+      }
       c.beginPath(); c.arc(n.x, n.y, n.r, 0, 6.2832);
       if (n.kind === 'branch' && n.b.status === 'paused') {   // paused: hollow
         c.fillStyle = col.bg; c.fill(); c.lineWidth = 2.2 * px; c.strokeStyle = nodeColor(n); c.stroke();
@@ -1140,7 +1203,7 @@ class Graph {
     c.textAlign = 'center'; c.textBaseline = 'top';
     for (const n of this.nodes) {
       const isNear = near?.has(n.id), hit = q && match(n);
-      let a = n.kind === 'skill' ? fade * 0.8 : fade;
+      let a = n.kind !== 'branch' ? fade * 0.8 : fade;
       if (isNear || hit || n === this.sel || n.cur) a = 1;
       if ((near && !isNear) || (q && !hit)) a = Math.min(a, 0.12);
       if (a < 0.05) continue;
@@ -1150,8 +1213,8 @@ class Graph {
       const max = big ? 60 : this.mini ? 22 : 30;
       if (t.length > max) t = t.slice(0, max - 1) + '…';
       c.globalAlpha = a;
-      c.font = `${big ? 600 : 400} ${n.kind === 'skill' ? 11 : this.mini ? 11 : 12.5}px ui-sans-serif, system-ui, sans-serif`;
-      c.fillStyle = n.kind === 'skill' ? col.muted : col.text;
+      c.font = `${big ? 600 : 400} ${n.kind !== 'branch' ? 11 : this.mini ? 11 : 12.5}px ui-sans-serif, system-ui, sans-serif`;
+      c.fillStyle = n.kind === 'skill' ? col.muted : n.kind === 'question' ? col.warn : col.text;
       const x = n.x * this.k + this.tx, y = (n.y + n.r) * this.k + this.ty + 4;
       c.lineWidth = 3; c.strokeStyle = col.bg; c.lineJoin = 'round';
       c.strokeText(t, x, y); c.fillText(t, x, y);
@@ -1177,6 +1240,7 @@ function openGraph(selId = null) {
       const q = e.target.value.trim().toLowerCase(), n = bigGraph.nodes.find(n => n.label.toLowerCase().includes(q));
       if (n) { bigGraph.sel = n; graphCard(n); bigGraph.draw(); }
     };
+    $('#gquestions').onchange = e => { graphOpts.questions = e.target.checked; save(); refreshGraph(); };
     $('#gconcepts').onchange = e => { graphOpts.concepts = e.target.checked; save(); refreshGraph(); };
     $('#glocal').onchange = e => { graphOpts.local = e.target.checked; save(); bigGraph.autofit = true; bigGraph.fitted = false; refreshGraph(); };
     $('#gdepth').oninput = e => { graphOpts.depth = +e.target.value; save(); bigGraph.autofit = true; bigGraph.fitted = false; refreshGraph(); };
@@ -1198,6 +1262,7 @@ function openGraph(selId = null) {
     });
   }
   $('#gconcepts').checked = graphOpts.concepts;
+  $('#gquestions').checked = graphOpts.questions;
   $('#glocal').checked = graphOpts.local;
   $('#gdepth').value = graphOpts.depth;
   bigGraph.sel = null;
@@ -1223,6 +1288,16 @@ function graphCard(n) {
     g.autofit = false;
     g.tx = cv.clientWidth / 2 - n.x * g.k; g.ty = cv.clientHeight * 0.25 - n.y * g.k;
     g.draw();
+  }
+  if (n.kind === 'question') {
+    const q = n.q;
+    card.innerHTML = `<button class="gx" data-g="close:" title="Close">×</button><div class="meta">your question · jotted ${esc(q.created.slice(0, 16))} UTC</div>
+      <h4>${esc(q.title || q.text)}</h4><p>${esc(q.question || q.text)}</p>
+      ${q.question && q.question !== q.text ? `<div class="meta">you wrote</div><p class="mine">${esc(q.text)}</p>` : ''}
+      ${q.context ? `<div class="meta">note for the tutor</div><p>${esc(q.context)}</p>` : ''}
+      <div class="meta">filed under</div><div>${q.branch_id && branchById(q.branch_id) ? `<button class="lnk" data-g="sel:b${q.branch_id}">⑂ ${esc(branchById(q.branch_id).title)}</button>` : esc(q.new_branch ? 'new topic: ' + q.new_branch : '—')}</div>
+      <div class="acts"><button class="primary" data-g="ask:${q.id}">Ask now</button><button data-g="dismiss:${q.id}">Dismiss</button></div>`;
+    return;
   }
   if (n.kind === 'skill') {
     const b = branchById(n.k.branch_id);
@@ -1254,6 +1329,10 @@ function graphCard(n) {
       <button data-g="${b.status === 'resolved' ? 'open' : 'resolved'}:${b.id}">${b.status === 'resolved' ? '↺ Reopen' : '✓ Resolve'}</button></div>`;
 }
 async function graphGo(id, act) {
+  if (act === 'ask' || act === 'dismiss') {
+    if (act === 'dismiss') { bigGraph.sel = null; graphCard(null); }
+    return qAction(id, act);
+  }
   if (act === 'filter' || act === 'continue') {
     $('#graphdlg').close();
     if (act === 'filter') { branchFilter = null; return setFilter(id); }
@@ -1270,6 +1349,85 @@ function miniGraph(s) {   // the local graph at the top of the branch panel
   const data = graphData(s, {concepts: false, local: focus != null, depth: 1, focus});
   const g = new Graph(cv, {mini: true, onOpen: n => openGraph(n?.id || (focus != null ? 'b' + focus : null))});
   requestAnimationFrame(() => g.setData(data));
+}
+
+// ---------- quick questions: jot it now, the app files it under a branch, ask it later ----------
+let pendingQ = null;       // the parked question the next message asks
+let qPoll = null;
+const jotted = [];         // ids jotted from this page, shown under the capture box
+const openQs = s => (s.questions || []).filter(q => q.status === 'open' || q.status === 'filing');
+function qWhere(q) {
+  const b = branchById(q.branch_id);
+  return b ? `<span class="chip" style="--h:${hue(b.id)}">⑂ <span>${esc(b.title)}</span></span>`
+    : q.new_branch ? `<span class="qnew">new topic: ${esc(q.new_branch)}</span>` : '';
+}
+function qRow(q) {
+  if (q.status === 'filing') return `<div class="q filing"><div class="qt">${esc(q.text)}</div><div class="qb">filing…</div></div>`;
+  return `<div class="q" data-q="${q.id}"><div class="row1"><span class="qt" title="${esc(q.question || q.text)}">${esc(q.title || q.text)}</span>
+    <span class="acts"><button data-qact="ask" title="Put it in the message box, filed under its branch">Ask</button>
+      <button data-qact="dismiss" title="Dismiss">✕</button></span></div>
+    <div class="qb">${qWhere(q)}</div></div>`;
+}
+function renderQuestions(s) {
+  const qs = openQs(s);
+  return `<h3 class="qh">Questions${qs.length ? ` · ${qs.length}` : ''}<button data-jot title="Jot down a question to ask later (Q)">+ Jot</button></h3>` +
+    (qs.length ? `<div class="qs">${qs.map(qRow).join('')}</div>`
+      : '<div class="legend">Jot down questions as they pop into your head (Q). They’re filed under the branch they belong to, and the tutor brings them up when they fit.</div>');
+}
+async function qAction(id, act) {
+  const q = session.questions.find(x => x.id === id);
+  if (!q) return;
+  if (act === 'ask') return askQuestion(q);
+  await api(`/api/sessions/${current}/questions`, {op: act, id});
+  refreshQuestions();
+}
+function askQuestion(q) {
+  $('#graphdlg')?.open && $('#graphdlg').close();
+  closeJot();
+  const input = $('#input');
+  input.value = q.question || q.text;
+  input.oninput();
+  setHint(q.branch_id && branchById(q.branch_id) ? q.branch_id : 'new');
+  pendingQ = q.id;
+  input.focus();
+}
+async function refreshQuestions() {
+  if (session?.kind !== 'stream') return;
+  const qs = await api(`/api/sessions/${session.id}/questions`).catch(() => null);
+  if (!qs) return;
+  session.questions = qs;
+  const map = $('#map');
+  if (map) { const top = map.scrollTop; map.innerHTML = renderBranches(session); map.scrollTop = top; miniGraph(session); }
+  refreshGraph();
+  renderJotList();
+  const jb = $('#jotbtn');
+  if (jb) jb.querySelector('.n').textContent = openQs(session).length ? ` · ${openQs(session).length}` : '';
+  clearTimeout(qPoll);
+  if (qs.some(q => q.status === 'filing')) qPoll = setTimeout(refreshQuestions, 2500);
+}
+function openJot() {
+  if (session?.kind !== 'stream') return;
+  const j = $('#jot');
+  j.hidden = false;
+  renderJotList();
+  $('#jottext').focus();
+}
+function closeJot() { const j = $('#jot'); if (j) j.hidden = true; }
+async function saveJot() {
+  const t = $('#jottext'), text = t.value.trim();
+  if (!text || session?.kind !== 'stream') return;
+  t.value = '';
+  const r = await api(`/api/sessions/${session.id}/questions`, {text}).catch(e => ({error: e.message}));
+  if (r.id) jotted.unshift(r.id);
+  refreshQuestions();
+  t.focus();
+}
+function renderJotList() {
+  const el = $('#jotlist');
+  if (!el || !session?.questions) return;
+  el.innerHTML = jotted.slice(0, 4).map(id => session.questions.find(q => q.id === id)).filter(Boolean).map(q =>
+    `<div class="jq">${q.status === 'filing' ? `<span class="qt">${esc(q.text)}</span><span class="qb">filing…</span>`
+      : `<span class="qt">✓ ${esc(q.title || q.text)}</span><span class="qb">${qWhere(q)}</span>`}</div>`).join('');
 }
 
 function paint(s) {
@@ -1294,7 +1452,13 @@ function paint(s) {
     (s.busy ? `<div class="msg"><div class="who">tutor</div><div class="bubble thinking" id="wait">thinking…</div></div>` : '') ||
     '<div id="empty">No messages yet.</div>';
   $('#map').innerHTML = s.kind === 'stream' ? renderBranches(s) : renderMap(s.state);
-  if (s.kind === 'stream') { miniGraph(s); refreshGraph(); }
+  if (s.kind === 'stream') {
+    miniGraph(s); refreshGraph(); renderJotList();
+    const n = openQs(s).length, jb = $('#jotbtn');
+    if (jb) jb.querySelector('.n').textContent = n ? ` · ${n}` : '';
+    clearTimeout(qPoll);
+    if (s.questions?.some(q => q.status === 'filing')) qPoll = setTimeout(refreshQuestions, 2500);
+  }
   renderHint();
   const rb = $('#revbtn');
   if (rb && s.kind === 'stream') {
@@ -1400,6 +1564,8 @@ function send() {
   input.value = ''; input.oninput();
   const body = {text};
   if (session?.kind === 'stream' && branchHint != null) body.branch = branchHint;
+  if (pendingQ != null && session?.kind === 'stream') { body.question = pendingQ; pendingQ = null; }
+  if ($('#opusbtn')?.classList.contains('on')) { body.model = 'opus'; $('#opusbtn').classList.remove('on'); }
   setHint(null);
   run('/api/sessions/' + current + '/message', body, text);
 }
@@ -1416,6 +1582,12 @@ const PAPERS = {light: {bg: '#fffdf8', line: '#d6e2ee', margin: '#efcdc8', grid:
                 dark:  {bg: '#1c1d20', line: '#323b46', margin: '#4d3536', grid: '#2c2f34', dot: '#474b52'}};
 const inkColor = c => board.theme === 'dark' ? DARK_INK[c] || c : c;
 let getStroke = null;
+$('#jotx').onclick = closeJot;
+$('#jotsave').onclick = saveJot;
+$('#jottext').onkeydown = e => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); saveJot(); }
+  else if (e.key === 'Escape') { e.preventDefault(); closeJot(); }
+};
 import('/vendor/perfect-freehand.mjs').then(m => { getStroke = m.getStroke; drawBoard(); })
   .catch(e => console.error('perfect-freehand failed to load; using plain strokes', e));
 
