@@ -790,3 +790,8 @@ Then: in `*(uint16_t*)(buf + 5)`, who chose the address `buf + 5`, you or the co
 > **You:** Yes and no. 24 is a multiple of 8, which is the number of bytes in a uint64. The rule is that the offset must be a multiple of our data size bytes.
 >
 > You got the main rule right: 24 is a multiple of 8 = sizeof(uint64_t), so it's aligned. You said "yes and no" but didn't say why 20 fails: 20 mod 8 = 4, so it isn't a multiple of 8. (It would be fine for uint32_t.) You also skipped the power-of-two part. Only the size, 8, needs to be a power of two. The address just has to be a multiple of that size, so 24 = 3×8 is fine.
+
+> [!question]- Review (hard): Your C code casts a char buffer pointer at offset 5 to int* and dereferences it. On x86 the hardware handles this load fine. Why can the program still be considered broken, and what could go wrong even on x86?
+> **You:** Iirc an int likely 4 bytes. So since offset 5 isn't a multiple of 4 your not accessing an int at an aligned boundary which is no bueno. On x86 you can still observe slowness on such operations. Other systems will just implode and raise an exception
+>
+> You're right that offset 5 isn't 4-byte aligned, and that some other architectures trap on it. Two things are missing. First, the real problem is that a misaligned dereference is undefined behaviour in C, whatever the CPU does. Second, the compiler may assume the pointer is aligned, so it can emit aligned SIMD instructions (e.g. movaps) that fault or misbehave even on x86. Slowness isn't the main risk. The CPU and the language have separate rules, so "x86 tolerates it" doesn't make the code correct. Use memcpy into an int instead.
