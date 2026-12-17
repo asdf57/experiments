@@ -785,3 +785,8 @@ Then: in `*(uint16_t*)(buf + 5)`, who chose the address `buf + 5`, you or the co
 > **You:** The first is casting a char to a uint16 so a number. The second is casting the address of that char to a uint16
 >
 > You're right that `buf[5]` is just a char value and `&buf[5]` is an address. But the cast is to `uint16_t*`, a pointer, not to a uint16. In the first form the byte's value is treated as an address and dereferenced, which gives a bogus pointer and probably a crash. The second form reads 2 bytes at offsets 5 and 6. You didn't answer the alignment part. Offset 5 is odd, so the uint16_t read is misaligned. That can be slower, can fault on some hardware, and is undefined behavior in C.
+
+> [!question]- Review (good): Is address 24 aligned for uint64_t? What about address 20? Explain the rule you used, and say why the fact that 24 isn't a power of two doesn't matter.
+> **You:** Yes and no. 24 is a multiple of 8, which is the number of bytes in a uint64. The rule is that the offset must be a multiple of our data size bytes.
+>
+> You got the main rule right: 24 is a multiple of 8 = sizeof(uint64_t), so it's aligned. You said "yes and no" but didn't say why 20 fails: 20 mod 8 = 4, so it isn't a multiple of 8. (It would be fine for uint32_t.) You also skipped the power-of-two part. Only the size, 8, needs to be a power of two. The address just has to be a multiple of that size, so 24 = 3×8 is fine.
